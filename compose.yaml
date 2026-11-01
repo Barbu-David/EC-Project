@@ -1,0 +1,33 @@
+
+services:
+
+  backend:
+    build:
+      context: ./backend/ec_proj
+      dockerfile: Dockerfile
+
+    container_name: ec-backend
+
+    ports:
+      - "8080:8080"
+
+    volumes:
+      - ./data:/app/data
+
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:sqlite:/app/data/app.db
+      SPRING_JPA_DATABASE_PLATFORM: org.hibernate.community.dialect.SQLiteDialect
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+
+    container_name: ec-frontend
+
+    ports:
+      - "3000:80"
+
+    depends_on:
+      - backend
+
