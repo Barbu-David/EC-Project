@@ -7,7 +7,6 @@ import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequestMapping("/api/users")
-@CrossOrigin(origins = "http://localhost:3000")
 public class UserController {
 
     private final UserService userService;
@@ -29,13 +28,13 @@ public class UserController {
 
     // Sign in
     @PostMapping("/login")
-    public ResponseEntity<String> login(@RequestBody LoginRequest request) {
-        boolean authenticated = userService.authenticateUser(request.getUsername(), request.getPassword());
-        if (authenticated) {
-            return ResponseEntity.ok("Login successful");
-        } else {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body("Invalid username or password");
-        }
+    public ResponseEntity<UserResponse> login(@RequestBody LoginRequest request) {
+            User authenticatedUser = userService.authenticateUser(
+            request.getUsername(),
+            request.getPassword()
+            );
+
+    return ResponseEntity.ok(new UserResponse(authenticatedUser));
     }
 
     // Fetch account details

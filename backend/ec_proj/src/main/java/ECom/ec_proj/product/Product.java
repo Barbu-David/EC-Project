@@ -1,6 +1,7 @@
 package ECom.ec_proj.product;
 
 import jakarta.persistence.*;
+import java.util.*;
 
 @Entity
 @Table(name = "products")
@@ -9,6 +10,13 @@ public class Product {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
+
+    @ElementCollection
+    @CollectionTable(name = "product_images",
+    joinColumns = @JoinColumn(name = "product_id"))
+    @OrderColumn(name = "position")
+    @Column(name = "image_url")
+    private List<String> images = new ArrayList<>();
 
     @Column(nullable = false)
     private String name;
@@ -68,5 +76,12 @@ public class Product {
 
     public int getStock() {
         return stock;
+    }
+
+    public List<String> getImages() { return images; }
+
+    public void setImages(List<String> images) {
+        this.images.clear();
+        if (images != null) this.images.addAll(images);
     }
 }

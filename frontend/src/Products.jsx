@@ -1,7 +1,13 @@
 import { useEffect, useState } from "react";
+import ProductImages from "./ProductImages";
+
+
+
 
 const API = "http://localhost:8080/api/products";
-const empty = { name: "", description: "", price: "", stock: "0" };
+const empty = {
+    name: "", description: "", price: "", stock: "0", images: ""
+};
 
 async function request(url, options) {
     const r = await fetch(url, options);
@@ -29,8 +35,10 @@ export default function Products() {
             name: p.name,
             description: p.description,
             price: (p.priceCents / 100).toFixed(2),
-            stock: String(p.stock)
+            stock: String(p.stock),
+            images: (p.images || []).join(", ")
         });
+        
     }
 
     async function save(e) {
@@ -45,7 +53,8 @@ export default function Products() {
                     name: form.name,
                     description: form.description,
                     priceCents: Math.round(Number(form.price) * 100),
-                    stock: Number(form.stock)
+                    stock: Number(form.stock),
+                    images: form.images.split(",").map(s => s.trim()).filter(Boolean)
                 })
             });
 
@@ -90,6 +99,9 @@ export default function Products() {
                 <input type="number" placeholder="Stock" min="0" step="1" required
                        value={form.stock}
                        onChange={e => setForm({ ...form, stock: e.target.value })} />
+                <input placeholder="JPEG image URLs (comma separated)"
+                        value={form.images}
+                        onChange={e => setForm({...form, images: e.target.value})}/>
 
                 <button>{editing ? "Update" : "Add"}</button>
                 {editing && <button type="button" onClick={() => {
@@ -105,6 +117,7 @@ export default function Products() {
                     <th>Description</th>
                     <th>Price</th>
                     <th>Stock</th>
+                    <th>Images</th>
                     <th>Actions</th>
                 </tr>
                 </thead>
@@ -115,6 +128,8 @@ export default function Products() {
                         <td>{p.description}</td>
                         <td>{(p.priceCents / 100).toFixed(2)}</td>
                         <td>{p.stock}</td>
+                    
+                        <td><ProductImages images={p.images} /></td>
                         <td>
                             <button onClick={() => edit(p)}>Edit</button>
                             <button onClick={() => remove(p.id)}>Delete</button>

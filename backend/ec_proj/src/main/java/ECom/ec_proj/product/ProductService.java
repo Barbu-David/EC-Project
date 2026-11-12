@@ -44,7 +44,7 @@ public class ProductService {
                 request.priceCents(),
                 request.stock()
         );
-
+        setImages(product, request.images());
         Product saved = repository.save(product);
 
         return toResponse(saved);
@@ -62,7 +62,7 @@ public class ProductService {
                 request.priceCents(),
                 request.stock()
         );
-
+        setImages(product, request.images());
         Product updated = repository.save(product);
 
         return toResponse(updated);
@@ -89,13 +89,24 @@ public class ProductService {
                 );
     }
 
+    private void setImages(Product p, List<String> images) {
+    if (images == null) return;
+
+    if (images.stream().anyMatch(
+        url -> !url.matches("(?i).*\\.jpe?g(?:\\?.*)?$")))
+        throw new ResponseStatusException(
+            HttpStatus.BAD_REQUEST, "Only JPEG images allowed");
+
+    p.setImages(images);
+}
+
     private ProductResponse toResponse(Product product) {
-        return new ProductResponse(
-                product.getId(),
-                product.getName(),
-                product.getDescription(),
-                product.getPriceCents(),
-                product.getStock()
-        );
+       return new ProductResponse(
+        product.getId(),
+        product.getName(),
+        product.getDescription(),
+        product.getPriceCents(),
+        product.getStock(),
+        product.getImages());
     }
 }

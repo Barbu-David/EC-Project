@@ -27,13 +27,23 @@ public class UserService {
         return userRepository.save(user);
     }
 
-    public boolean authenticateUser(String username, String rawPassword) {
-        Optional<User> userOptional = userRepository.findByUsername(username);
-        if (userOptional.isPresent()) {
-            User user = userOptional.get();
-            return passwordEncoder.matches(rawPassword, user.getPassword());
+
+    public User authenticateUser(String username, String rawPassword) {
+
+        User user = userRepository.findByUsername(username)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.UNAUTHORIZED,
+                    "Invalid username or password"
+               ));
+
+        if (!passwordEncoder.matches(rawPassword, user.getPassword())) {
+         throw new ResponseStatusException(
+                    HttpStatus.UNAUTHORIZED,
+                "Invalid username or password"
+            );
         }
-        return false;
+
+       return user;
     }
 
     public User getUserById(Long id) {
