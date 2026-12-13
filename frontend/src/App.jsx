@@ -6,11 +6,13 @@ import Products from "./Products";
 import Register from "./Register";
 import Login from "./Login";
 import Profile from "./Profile";
+import Checkout from "./Checkout";
 
 export default function App() {
     const [view, setView] = useState("catalogue"); // 'catalogue' | 'cart' | 'products' | 'login' | 'register' | 'profile'
     const [currentUser, setCurrentUser] = useState(null);
     const [cart, setCart] = useState(null);
+    const [postLoginView, setPostLoginView] = useState("profile");
 
     // restore guest cart from localStorage on load
     useEffect(() => {
@@ -101,7 +103,8 @@ export default function App() {
             // Keep user logged in even if cart sync fails
         }
 
-        setView("profile");
+        setView(postLoginView);
+        setPostLoginView("profile");
     }
 
     function handleLogout() {
@@ -109,6 +112,21 @@ export default function App() {
         setCart(null);
         localStorage.removeItem("cartId");
         setView("catalogue");
+    }
+
+    function handleCheckoutClick() {
+        if (currentUser) {
+            setView("checkout");
+        } else {
+            setPostLoginView("checkout");
+            setView("login");
+        }
+    }
+
+    async function handleOrderPlaced() {
+        if (!currentUser) return;
+        const res = await fetch(`/api/carts/user/${currentUser.id}`);
+        if (res.ok) setCart(await res.json());
     }
 
     return (
@@ -121,7 +139,9 @@ export default function App() {
                 <button onClick={() => setView("products")}>Products (Admin)</button>
                 {!currentUser ? (
                     <>
-                        <button onClick={() => setView("login")}>Login</button>
+                        <button onClick={() => { setPostLoginView("profile"); setView("login"); }}>
+                            Login
+                        </button>
                         <button onClick={() => setView("register")}>Register</button>
                     </>
                 ) : (
@@ -141,8 +161,19 @@ export default function App() {
             {view === "cart" && (
                 <Cart
                     cart={cart}
+                    isLoggedIn={Boolean(currentUser)}
                     onUpdateQuantity={handleUpdateQuantity}
                     onRemoveItem={handleRemoveItem}
+                    onCheckout={handleCheckoutClick}
+                />
+            )}
+
+            {view === "checkout" && currentUser && (
+                <Checkout
+                    user={currentUser}
+                    cart={cart}
+                    onOrderPlaced={handleOrderPlaced}
+                    onBackToCart={() => setView("cart")}
                 />
             )}
 
@@ -152,7 +183,12 @@ export default function App() {
                 <Register onRegisterSuccess={() => setView("login")} />
             )}
 
-            {view === "login" && <Login onLoginSuccess={handleLoginSuccess} />}
+            {view === "login" && (
+                <Login
+                    onLoginSuccess={handleLoginSuccess}
+                    onGoToRegister={() => setView("register")}
+                />
+            )}
 
             {view === "profile" && currentUser && (
                 <Profile

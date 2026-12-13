@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-export default function Cart({ cart, onUpdateQuantity, onRemoveItem }) {
+export default function Cart({ cart, isLoggedIn, onUpdateQuantity, onRemoveItem, onCheckout }) {
     const [error, setError] = useState("");
 
     async function handleChange(productId, newQuantity) {
@@ -91,7 +91,12 @@ export default function Cart({ cart, onUpdateQuantity, onRemoveItem }) {
                 </tbody>
             </table>
 
-            <h3>Total: ${(cart.totalPriceCents / 100).toFixed(2)}</h3>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <h3>Total: ${(cart.totalPriceCents / 100).toFixed(2)}</h3>
+                <button onClick={onCheckout}>
+                    {isLoggedIn ? "Checkout" : "Log in to check out"}
+                </button>
+            </div>
         </section>
     );
 }

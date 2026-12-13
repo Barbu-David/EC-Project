@@ -2,7 +2,7 @@ import { useState } from "react";
 
 const API_USER = "http://localhost:8080/api/users";
 
-export default function Login({ onLoginSuccess }) {
+export default function Login({ onLoginSuccess, onGoToRegister }) {
     const [form, setForm] = useState({ username: "", password: "" });
     const [error, setError] = useState("");
 
@@ -54,6 +54,13 @@ export default function Login({ onLoginSuccess }) {
                 />
                 <button type="submit">Login</button>
             </form>
+
+            <p style={{ marginTop: "12px" }}>
+                Don&apos;t have an account?{" "}
+                <button type="button" onClick={onGoToRegister}>
+                    Register
+                </button>
+            </p>
         </section>
     );
 }

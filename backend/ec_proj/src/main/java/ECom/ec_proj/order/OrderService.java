@@ -1,0 +1,201 @@
+package ECom.ec_proj.order;
+
+import ECom.ec_proj.address.Address;
+import ECom.ec_proj.address.AddressDetails;
+import ECom.ec_proj.address.AddressRepository;
+import ECom.ec_proj.cart.CartItem;
+import ECom.ec_proj.cart.Cart;
+import ECom.ec_proj.cart.CartRepository;
+import ECom.ec_proj.code.DiscountCode;
+import ECom.ec_proj.code.DiscountCodeRepository;
+import ECom.ec_proj.code.DiscountCodeUsage;
+import ECom.ec_proj.code.DiscountCodeUsageRepository;
+import ECom.ec_proj.order.dto.AddressInput;
+import ECom.ec_proj.order.dto.CheckoutRequest;
+import ECom.ec_proj.order.dto.DiscountPreviewResponse;
+import ECom.ec_proj.order.dto.OrderResponse;
+import ECom.ec_proj.product.Product;
+import ECom.ec_proj.user.User;
+import ECom.ec_proj.user.UserRepository;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+
+@Service
+@Transactional(readOnly = true)
+public class OrderService {
+
+    private final OrderRepository orderRepository;
+    private final CartRepository cartRepository;
+    private final UserRepository userRepository;
+    private final AddressRepository addressRepository;
+    private final DiscountCodeRepository discountCodeRepository;
+    private final DiscountCodeUsageRepository usageRepository;
+
+    public OrderService(
+            OrderRepository orderRepository,
+            CartRepository cartRepository,
+            UserRepository userRepository,
+            AddressRepository addressRepository,
+            DiscountCodeRepository discountCodeRepository,
+            DiscountCodeUsageRepository usageRepository
+    ) {
+        this.orderRepository = orderRepository;
+        this.cartRepository = cartRepository;
+        this.userRepository = userRepository;
+        this.addressRepository = addressRepository;
+        this.discountCodeRepository = discountCodeRepository;
+        this.usageRepository = usageRepository;
+    }
+
+    public DiscountPreviewResponse validateDiscountCode(Long userId, String rawCode) {
+        DiscountCode code = resolveValidDiscountCode(userId, rawCode);
+        return new DiscountPreviewResponse(code.getCode(), code.getDiscountPercentage());
+    }
+
+    @Transactional
+    public OrderResponse checkout(CheckoutRequest request) {
+        User user = userRepository.findById(request.userId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+
+        Cart cart = cartRepository.findByUserId(user.getId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, " cart not found"));
+
+        if (cart.getItems().isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Your cart is empty.");
+        }
+
+        // address (saved or new)
+        AddressDetails shippingAddress = resolveShippingAddress(user, request);
+
+        // check stock & calc subtotal
+        BigDecimal subtotal = BigDecimal.ZERO;
+        for (CartItem cartItem : cart.getItems()) {
+            Product product = cartItem.getProduct();
+            if (cartItem.getQuantity() > product.getStock()) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Only " + product.getStock() + " in stock for " + product.getName()
+                );
+            }
+            BigDecimal unitPrice = BigDecimal.valueOf(product.getPriceCents(), 2);
+            subtotal = subtotal.add(unitPrice.multiply(BigDecimal.valueOf(cartItem.getQuantity())));
+        }
+
+        // discount code
+        DiscountCode appliedCode = null;
+        BigDecimal totalPrice = subtotal;
+
+        if (request.discountCode() != null && !request.discountCode().isBlank()) {
+            appliedCode = resolveValidDiscountCode(user.getId(), request.discountCode());
+            BigDecimal multiplier = BigDecimal.ONE.subtract(
+                    appliedCode.getDiscountPercentage().divide(BigDecimal.valueOf(100), 6, RoundingMode.HALF_UP)
+            );
+            totalPrice = subtotal.multiply(multiplier).setScale(2, RoundingMode.HALF_UP);
+        }
+
+        // create Order and OrderItems, decrement stock
+        Order order = new Order(user, shippingAddress, totalPrice, appliedCode);
+        for (CartItem cartItem : cart.getItems()) {
+            Product product = cartItem.getProduct();
+            BigDecimal unitPrice = BigDecimal.valueOf(product.getPriceCents(), 2);
+            order.addItem(new OrderItem(product, cartItem.getQuantity(), unitPrice));
+
+            product.update(
+                    product.getName(),
+                    product.getDescription(),
+                    product.getPriceCents(),
+                    product.getStock() - cartItem.getQuantity()
+            );
+        }
+
+        Order savedOrder = orderRepository.save(order);
+
+        // record code usage
+        if (appliedCode != null) {
+            appliedCode.incrementUsage();
+            usageRepository.save(new DiscountCodeUsage(user, appliedCode));
+        }
+
+        // clear cart
+        cart.getItems().clear();
+        cartRepository.save(cart);
+
+        return new OrderResponse(
+                savedOrder.getId(),
+                savedOrder.getStatus(),
+                savedOrder.getTotalPrice(),
+                appliedCode != null ? appliedCode.getCode() : null,
+                savedOrder.getPlacedAt()
+        );
+    }
+
+    private AddressDetails resolveShippingAddress(User user, CheckoutRequest request) {
+        if (request.savedAddressId() != null) {
+            Address saved = addressRepository.findById(request.savedAddressId())
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Saved address not found"));
+            if (!saved.getUser().getId().equals(user.getId())) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Address does not belong to this user");
+            }
+            AddressDetails d = saved.getDetails();
+            // copy into embeddable snapshot for Order
+            return new AddressDetails(
+                    d.getCountry(), d.getCity(), d.getPostalCode(),
+                    d.getStreet(), d.getHouseNumber(), d.getApartment()
+            );
+        }
+
+        AddressInput input = request.newAddress();
+        if (input == null
+                || isBlank(input.country())
+                || isBlank(input.city())
+                || isBlank(input.postalCode())
+                || isBlank(input.street())
+                || isBlank(input.houseNumber())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Please complete all required shipping address fields.");
+        }
+
+        AddressDetails details = new AddressDetails(
+                input.country().trim(),
+                input.city().trim(),
+                input.postalCode().trim(),
+                input.street().trim(),
+                input.houseNumber().trim(),
+                isBlank(input.apartment()) ? null : input.apartment().trim()
+        );
+
+        if (request.saveAddress()) {
+            addressRepository.save(new Address(user, new AddressDetails(
+                    details.getCountry(), details.getCity(), details.getPostalCode(),
+                    details.getStreet(), details.getHouseNumber(), details.getApartment()
+            )));
+        }
+
+        return details;
+    }
+
+    private DiscountCode resolveValidDiscountCode(Long userId, String rawCode) {
+        String normalized = rawCode.trim().toUpperCase();
+        DiscountCode code = discountCodeRepository.findByCode(normalized)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid discount code."));
+
+        if (!code.isActive()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "This discount code is no longer active.");
+        }
+        if (!code.hasUsagesRemaining()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "This discount code has reached its usage limit.");
+        }
+        if (usageRepository.existsByUserIdAndDiscountCodeId(userId, code.getId())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "You have already used this discount code.");
+        }
+        return code;
+    }
+
+    private boolean isBlank(String s) {
+        return s == null || s.isBlank();
+    }
+}
