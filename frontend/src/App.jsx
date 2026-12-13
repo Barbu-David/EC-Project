@@ -1,54 +1,165 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import "./App.css";
+import Catalogue from "./Catalogue";
+import Cart from "./Cart";
 import Products from "./Products";
 import Register from "./Register";
 import Login from "./Login";
 import Profile from "./Profile";
 
 export default function App() {
-  const [view, setView] = useState("products"); // Tab views: 'products' | 'login' | 'register' | 'profile'
-  const [currentUser, setCurrentUser] = useState(null);
+    const [view, setView] = useState("catalogue"); // 'catalogue' | 'cart' | 'products' | 'login' | 'register' | 'profile'
+    const [currentUser, setCurrentUser] = useState(null);
+    const [cart, setCart] = useState(null);
 
-  return (
-      <main>
-        <nav style={{ marginBottom: "20px" }}>
-          <button onClick={() => setView("products")}>Products</button>
-          {!currentUser ? (
-              <>
-                <button onClick={() => setView("login")}>Login</button>
-                <button onClick={() => setView("register")}>Register</button>
-              </>
-          ) : (
-              <>
-                <button onClick={() => setView("profile")}>Account ({currentUser.username})</button>
-                <button onClick={() => { setCurrentUser(null); setView("products"); }}>Logout</button>
-              </>
-          )}
-        </nav>
+    // restore guest cart from localStorage on load
+    useEffect(() => {
+        const savedCartId = localStorage.getItem("cartId");
+        if (!savedCartId) return;
 
-        <hr />
+        fetch(`/api/carts/${savedCartId}`)
+            .then((res) => (res.ok ? res.json() : null))
+            .then((data) => {
+                if (data) setCart(data);
+                else localStorage.removeItem("cartId");
+            })
+            .catch(() => {});
+    }, []);
 
-        {view === "products" && <Products />}
+    // Replace json msg on error
+    async function extractErrorMessage(res, fallback) {
+        try {
+            const data = await res.json();
+            if (data?.message) return data.message;
+        } catch {
+            // Response was not JSON
+        }
+        return fallback;
+    }
 
-        {view === "register" && (
-            <Register onRegisterSuccess={() => setView("login")} />
-        )}
+    async function ensureCartId() {
+        if (cart?.id) return cart.id;
 
-        {view === "login" && (
-            <Login
-                onLoginSuccess={user => {
-                  setCurrentUser(user);
-                  setView("profile");
-                }}
-            />
-        )}
+        const url = currentUser ? `/api/carts?userId=${currentUser.id}` : "/api/carts";
+        const res = await fetch(url, { method: "POST" });
+        if (!res.ok) throw new Error("Could not create cart");
+        const created = await res.json();
+        setCart(created);
+        if (!currentUser) {
+            localStorage.setItem("cartId", String(created.id));
+        }
+        return created.id;
+    }
 
-        {view === "profile" && currentUser && (
-            <Profile
-                user={currentUser}
-                onUpdateUser={updatedUser => setCurrentUser(updatedUser)}
-            />
-        )}
-      </main>
-  );
+    async function handleAddToCart(productId, quantity = 1) {
+        const cartId = await ensureCartId();
+        const res = await fetch(`/api/carts/${cartId}/items`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ productId, quantity }),
+        });
+        if (!res.ok) {
+            throw new Error(await extractErrorMessage(res, "Could not add item to cart."));
+        }
+        setCart(await res.json());
+    }
+
+    async function handleUpdateQuantity(productId, quantity) {
+        if (!cart?.id) return;
+        const res = await fetch(`/api/carts/${cart.id}/items/${productId}?quantity=${quantity}`, {
+            method: "PUT",
+        });
+        if (!res.ok) {
+            throw new Error(await extractErrorMessage(res, "Could not update item quantity."));
+        }
+        setCart(await res.json());
+    }
+
+    async function handleRemoveItem(productId) {
+        if (!cart?.id) return;
+        const res = await fetch(`/api/carts/${cart.id}/items/${productId}`, {
+            method: "DELETE",
+        });
+        if (!res.ok) throw new Error("Failed to remove item");
+        setCart(await res.json());
+    }
+
+    async function handleLoginSuccess(user) {
+        setCurrentUser(user);
+        const guestCartId = localStorage.getItem("cartId");
+
+        try {
+            const res = guestCartId
+                ? await fetch(`/api/carts/${guestCartId}/attach/${user.id}`, { method: "POST" })
+                : await fetch(`/api/carts/user/${user.id}`);
+
+            if (res.ok) {
+                setCart(await res.json());
+                localStorage.removeItem("cartId");
+            }
+        } catch {
+            // Keep user logged in even if cart sync fails
+        }
+
+        setView("profile");
+    }
+
+    function handleLogout() {
+        setCurrentUser(null);
+        setCart(null);
+        localStorage.removeItem("cartId");
+        setView("catalogue");
+    }
+
+    return (
+        <main style={{ width: "min(1000px, 92vw)", margin: "0 auto" }}>
+            <nav style={{ marginBottom: "20px" }}>
+                <button onClick={() => setView("catalogue")}>Catalogue</button>
+                <button onClick={() => setView("cart")}>
+                    Cart ({cart?.totalItems ?? 0})
+                </button>
+                <button onClick={() => setView("products")}>Products (Admin)</button>
+                {!currentUser ? (
+                    <>
+                        <button onClick={() => setView("login")}>Login</button>
+                        <button onClick={() => setView("register")}>Register</button>
+                    </>
+                ) : (
+                    <>
+                        <button onClick={() => setView("profile")}>
+                            Account ({currentUser.username})
+                        </button>
+                        <button onClick={handleLogout}>Logout</button>
+                    </>
+                )}
+            </nav>
+
+            <hr />
+
+            {view === "catalogue" && <Catalogue onAddToCart={handleAddToCart} />}
+
+            {view === "cart" && (
+                <Cart
+                    cart={cart}
+                    onUpdateQuantity={handleUpdateQuantity}
+                    onRemoveItem={handleRemoveItem}
+                />
+            )}
+
+            {view === "products" && <Products />}
+
+            {view === "register" && (
+                <Register onRegisterSuccess={() => setView("login")} />
+            )}
+
+            {view === "login" && <Login onLoginSuccess={handleLoginSuccess} />}
+
+            {view === "profile" && currentUser && (
+                <Profile
+                    user={currentUser}
+                    onUpdateUser={(updatedUser) => setCurrentUser(updatedUser)}
+                />
+            )}
+        </main>
+    );
 }
