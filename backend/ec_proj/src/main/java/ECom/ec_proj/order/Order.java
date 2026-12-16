@@ -31,14 +31,17 @@ public class Order {
     @JoinColumn(name = "user_id", nullable = false)
     private User user;
 
-    // Optional: many orders can reference the same discount code
+    // many orders can reference the same code
     @ManyToOne(fetch = FetchType.LAZY, optional = true)
     @JoinColumn(name = "code_id", nullable = true)
     private DiscountCode discountCode;
 
-    // Immutable shipping address snapshot at the time of checkout
+    // shipping address snapshot at the time of checkout
     @Embedded
     private AddressDetails shippingAddress;
+
+    @Column(name = "stripe_payment_intent_id", unique = true)
+    private String stripePaymentIntentId;
 
     @OneToMany(mappedBy = "order", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<OrderItem> items = new ArrayList<>();
@@ -68,7 +71,7 @@ public class Order {
         }
     }
 
-    // Helper to keep both sides of the relationship in sync
+    // keep both sides of relationship in sync
     public void addItem(OrderItem item) {
         items.add(item);
         item.setOrder(this);
@@ -90,6 +93,11 @@ public class Order {
     public void setDiscountCode(DiscountCode discountCode) { this.discountCode = discountCode; }
 
     public AddressDetails getShippingAddress() { return shippingAddress; }
+
+    public String getStripePaymentIntentId() { return stripePaymentIntentId; }
+    public void setStripePaymentIntentId(String stripePaymentIntentId) {
+        this.stripePaymentIntentId = stripePaymentIntentId;
+    }
 
     public List<OrderItem> getItems() { return items; }
 }

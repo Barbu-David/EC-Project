@@ -25,6 +25,10 @@ import org.springframework.web.server.ResponseStatusException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 
+import com.stripe.exception.StripeException;
+import com.stripe.model.PaymentIntent;
+import com.stripe.param.PaymentIntentCreateParams;
+
 @Service
 @Transactional(readOnly = true)
 public class OrderService {
@@ -63,16 +67,14 @@ public class OrderService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
 
         Cart cart = cartRepository.findByUserId(user.getId())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, " cart not found"));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Shopping cart not found"));
 
         if (cart.getItems().isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Your cart is empty.");
         }
 
-        // address (saved or new)
         AddressDetails shippingAddress = resolveShippingAddress(user, request);
 
-        // check stock & calc subtotal
         BigDecimal subtotal = BigDecimal.ZERO;
         for (CartItem cartItem : cart.getItems()) {
             Product product = cartItem.getProduct();
@@ -86,7 +88,6 @@ public class OrderService {
             subtotal = subtotal.add(unitPrice.multiply(BigDecimal.valueOf(cartItem.getQuantity())));
         }
 
-        // discount code
         DiscountCode appliedCode = null;
         BigDecimal totalPrice = subtotal;
 
@@ -98,40 +99,86 @@ public class OrderService {
             totalPrice = subtotal.multiply(multiplier).setScale(2, RoundingMode.HALF_UP);
         }
 
-        // create Order and OrderItems, decrement stock
+        // save order as PENDING
         Order order = new Order(user, shippingAddress, totalPrice, appliedCode);
         for (CartItem cartItem : cart.getItems()) {
             Product product = cartItem.getProduct();
             BigDecimal unitPrice = BigDecimal.valueOf(product.getPriceCents(), 2);
             order.addItem(new OrderItem(product, cartItem.getQuantity(), unitPrice));
-
-            product.update(
-                    product.getName(),
-                    product.getDescription(),
-                    product.getPriceCents(),
-                    product.getStock() - cartItem.getQuantity()
-            );
         }
-
         Order savedOrder = orderRepository.save(order);
 
-        // record code usage
-        if (appliedCode != null) {
-            appliedCode.incrementUsage();
-            usageRepository.save(new DiscountCodeUsage(user, appliedCode));
+        // create stripe PaymentIntent (expects amt in cents)
+        long amountInCents = totalPrice.movePointRight(2).longValueExact();
+        PaymentIntentCreateParams params = PaymentIntentCreateParams.builder()
+                .setAmount(amountInCents)
+                .setCurrency("usd")
+                .putMetadata("orderId", savedOrder.getId().toString())
+                .setAutomaticPaymentMethods(
+                        PaymentIntentCreateParams.AutomaticPaymentMethods.builder()
+                                .setEnabled(true)
+                                .build()
+                )
+                .build();
+
+        PaymentIntent intent;
+        try {
+            intent = PaymentIntent.create(params);
+        } catch (StripeException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Payment initialization failed: " + e.getMessage());
         }
 
-        // clear cart
-        cart.getItems().clear();
-        cartRepository.save(cart);
+        savedOrder.setStripePaymentIntentId(intent.getId());
+        orderRepository.save(savedOrder);
 
         return new OrderResponse(
                 savedOrder.getId(),
                 savedOrder.getStatus(),
                 savedOrder.getTotalPrice(),
                 appliedCode != null ? appliedCode.getCode() : null,
-                savedOrder.getPlacedAt()
+                savedOrder.getPlacedAt(),
+                intent.getClientSecret()
         );
+    }
+
+    @Transactional
+    public void markOrderPaid(Long orderId) {
+        Order order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found: " + orderId));
+
+        // check for duplicate webhook from stripe
+        if (order.getStatus() == OrderStatus.PAID) {
+            return;
+        }
+
+        order.setStatus(OrderStatus.PAID);
+
+        // decrement stock
+        for (OrderItem item : order.getItems()) {
+            Product product = item.getProduct();
+            int updatedStock = Math.max(0, product.getStock() - item.getQuantity());
+            product.update(
+                    product.getName(),
+                    product.getDescription(),
+                    product.getPriceCents(),
+                    updatedStock
+            );
+        }
+
+        // record discount code usage
+        DiscountCode code = order.getDiscountCode();
+        if (code != null && !usageRepository.existsByUserIdAndDiscountCodeId(order.getUser().getId(), code.getId())) {
+            code.incrementUsage();
+            usageRepository.save(new DiscountCodeUsage(order.getUser(), code));
+        }
+
+        // clear cart
+        cartRepository.findByUserId(order.getUser().getId()).ifPresent(cart -> {
+            cart.getItems().clear();
+            cartRepository.save(cart);
+        });
+
+        orderRepository.save(order);
     }
 
     private AddressDetails resolveShippingAddress(User user, CheckoutRequest request) {

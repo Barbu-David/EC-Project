@@ -9,5 +9,6 @@ public record OrderResponse(
         OrderStatus status,
         BigDecimal totalPrice,
         String discountCode,
-        LocalDateTime placedAt
+        LocalDateTime placedAt,
+        String clientSecret
 ) {}
