@@ -2,14 +2,14 @@ import { useEffect, useState } from "react";
 import "./App.css";
 import Catalogue from "./Catalogue";
 import Cart from "./Cart";
-import Products from "./Products";
 import Register from "./Register";
 import Login from "./Login";
 import Profile from "./Profile";
 import Checkout from "./Checkout";
+import AdminPanel from "./AdminPanel";
 
 export default function App() {
-    const [view, setView] = useState("catalogue"); // 'catalogue' | 'cart' | 'products' | 'login' | 'register' | 'profile'
+    const [view, setView] = useState("catalogue"); // 'catalogue' | 'cart' | 'admin' | 'login' | 'register' | 'profile'
     const [currentUser, setCurrentUser] = useState(null);
     const [cart, setCart] = useState(null);
     const [postLoginView, setPostLoginView] = useState("profile");
@@ -136,7 +136,7 @@ export default function App() {
                 <button onClick={() => setView("cart")}>
                     Cart ({cart?.totalItems ?? 0})
                 </button>
-                <button onClick={() => setView("products")}>Products (Admin)</button>
+                <button onClick={() => setView("admin")}>Admin panel</button>
                 {!currentUser ? (
                     <>
                         <button onClick={() => { setPostLoginView("profile"); setView("login"); }}>
@@ -177,7 +177,7 @@ export default function App() {
                 />
             )}
 
-            {view === "products" && <Products />}
+            {view === "admin" && <AdminPanel />}
 
             {view === "register" && (
                 <Register onRegisterSuccess={() => setView("login")} />

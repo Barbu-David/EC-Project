@@ -29,6 +29,11 @@ import com.stripe.exception.StripeException;
 import com.stripe.model.PaymentIntent;
 import com.stripe.param.PaymentIntentCreateParams;
 
+import ECom.ec_proj.order.dto.AdminOrderResponse;
+import ECom.ec_proj.order.dto.AdminOrderResponse.AdminOrderItemResponse;
+import org.springframework.data.domain.Sort;
+import java.util.List;
+
 @Service
 @Transactional(readOnly = true)
 public class OrderService {
@@ -244,5 +249,67 @@ public class OrderService {
 
     private boolean isBlank(String s) {
         return s == null || s.isBlank();
+    }
+
+    public List<AdminOrderResponse> getAllOrders() {
+        return orderRepository.findAll(Sort.by(Sort.Direction.DESC, "placedAt")).stream()
+                .map(this::toAdminOrderResponse)
+                .toList();
+    }
+
+    @Transactional
+    public AdminOrderResponse updateOrderStatus(Long orderId, OrderStatus status) {
+        Order order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found: " + orderId));
+
+        if (status == OrderStatus.PAID && order.getStatus() == OrderStatus.PENDING) {
+            markOrderPaid(orderId);
+            order = orderRepository.findById(orderId).orElseThrow();
+        } else {
+            order.setStatus(status);
+            order = orderRepository.save(order);
+        }
+
+        return toAdminOrderResponse(order);
+    }
+
+    @Transactional
+    public void deleteOrder(Long orderId) {
+        Order order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found: " + orderId));
+        orderRepository.delete(order);
+    }
+
+    private AdminOrderResponse toAdminOrderResponse(Order order) {
+        AddressDetails a = order.getShippingAddress();
+        String addressSummary = (a == null) ? "—" : String.format(
+                "%s %s%s, %s %s, %s",
+                a.getStreet(),
+                a.getHouseNumber(),
+                (a.getApartment() != null && !a.getApartment().isBlank()) ? " (Apt " + a.getApartment() + ")" : "",
+                a.getPostalCode(),
+                a.getCity(),
+                a.getCountry()
+        );
+
+        List<AdminOrderItemResponse> itemResponses = order.getItems().stream()
+                .map(item -> new AdminOrderItemResponse(
+                        item.getProduct().getName(),
+                        item.getQuantity(),
+                        item.getPricePerUnit()
+                ))
+                .toList();
+
+        return new AdminOrderResponse(
+                order.getId(),
+                order.getUser().getUsername(),
+                order.getUser().getEmail(),
+                order.getStatus(),
+                order.getTotalPrice(),
+                order.getDiscountCode() != null ? order.getDiscountCode().getCode() : null,
+                order.getPlacedAt(),
+                addressSummary,
+                itemResponses
+        );
     }
 }

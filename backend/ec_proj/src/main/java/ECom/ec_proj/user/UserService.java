@@ -7,8 +7,10 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.data.domain.Sort;
 
 import java.util.Optional;
+import java.util.List;
 
 @Service
 public class UserService {
@@ -72,5 +74,22 @@ public class UserService {
         }
 
         return userRepository.save(user);
+    }
+
+    public List<User> getAllUsers() {
+        return userRepository.findAll(Sort.by(Sort.Direction.ASC, "id"));
+    }
+
+    @Transactional
+    public User setAdminStatus(Long id, boolean isAdmin) {
+        User user = getUserById(id);
+        user.setAdmin(isAdmin);
+        return userRepository.save(user);
+    }
+
+    @Transactional
+    public void deleteUser(Long id) {
+        User user = getUserById(id);
+        userRepository.delete(user);
     }
 }

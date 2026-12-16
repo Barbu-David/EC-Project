@@ -4,6 +4,7 @@ import ECom.ec_proj.user.dto.*;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import java.util.List;
 
 @RestController
 @RequestMapping("/api/users")
@@ -53,4 +54,31 @@ public class UserController {
         User updatedUser = userService.updateUserProfile(id, request);
         return ResponseEntity.ok(new UserResponse(updatedUser));
     }
+
+    @GetMapping
+    public ResponseEntity<List<AdminUserResponse>> getAllUsers() {
+        List<AdminUserResponse> users = userService.getAllUsers().stream()
+                .map(u -> new AdminUserResponse(u.getId(), u.getUsername(), u.getEmail(), u.checkAdmin()))
+                .toList();
+        return ResponseEntity.ok(users);
+    }
+
+    @PutMapping("/{id}/admin")
+    public ResponseEntity<AdminUserResponse> updateAdminStatus(
+            @PathVariable Long id,
+            @RequestParam boolean isAdmin
+    ) {
+        User updated = userService.setAdminStatus(id, isAdmin);
+        return ResponseEntity.ok(new AdminUserResponse(
+                updated.getId(), updated.getUsername(), updated.getEmail(), updated.checkAdmin()
+        ));
+    }
+
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> deleteUser(@PathVariable Long id) {
+        userService.deleteUser(id);
+        return ResponseEntity.noContent().build();
+    }
+
+    public record AdminUserResponse(Long id, String username, String email, boolean isAdmin) {}
 }
