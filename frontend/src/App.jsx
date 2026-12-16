@@ -7,12 +7,21 @@ import Login from "./Login";
 import Profile from "./Profile";
 import Checkout from "./Checkout";
 import AdminPanel from "./AdminPanel";
+import SearchBar from "./SearchBar";
 
 export default function App() {
     const [view, setView] = useState("catalogue"); // 'catalogue' | 'cart' | 'admin' | 'login' | 'register' | 'profile'
     const [currentUser, setCurrentUser] = useState(null);
     const [cart, setCart] = useState(null);
     const [postLoginView, setPostLoginView] = useState("profile");
+    const [searchQuery, setSearchQuery] = useState(
+        () => new URLSearchParams(window.location.search).get("q")?.trim() ?? ""
+    );
+
+    function handleSearch(query) {
+        setSearchQuery(query);
+        setView("catalogue");
+    }
 
     // restore guest cart from localStorage on load
     useEffect(() => {
@@ -131,7 +140,7 @@ export default function App() {
 
     return (
         <main style={{ width: "min(1000px, 92vw)", margin: "0 auto" }}>
-            <nav style={{ marginBottom: "20px" }}>
+            <nav className="main-nav" style={{ marginBottom: "20px" }}>
                 <button onClick={() => setView("catalogue")}>Catalogue</button>
                 <button onClick={() => setView("cart")}>
                     Cart ({cart?.totalItems ?? 0})
@@ -152,11 +161,18 @@ export default function App() {
                         <button onClick={handleLogout}>Logout</button>
                     </>
                 )}
+                <SearchBar query={searchQuery} onSearch={handleSearch} />
             </nav>
 
             <hr />
 
-            {view === "catalogue" && <Catalogue onAddToCart={handleAddToCart} />}
+            {view === "catalogue" && (
+                <Catalogue
+                    query={searchQuery}
+                    onClearSearch={() => setSearchQuery("")}
+                    onAddToCart={handleAddToCart}
+                />
+            )}
 
             {view === "cart" && (
                 <Cart

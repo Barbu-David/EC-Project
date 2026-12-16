@@ -17,7 +17,7 @@ services:
     environment:
       SPRING_DATASOURCE_URL: jdbc:sqlite:/app/data/app.db
       SPRING_DATASOURCE_DRIVER_CLASS_NAME: org.sqlite.JDBC
-      SPRING_JPA_DATABASE_PLATFORM: org.hibernate.community.dialect.SQLiteDialect
+      SPRING_JPA_DATABASE_PLATFORM: ECom.ec_proj.config.AppSQLiteDialect
       SPRING_JPA_HIBERNATE_DDL_AUTO: update
 
     env_file:

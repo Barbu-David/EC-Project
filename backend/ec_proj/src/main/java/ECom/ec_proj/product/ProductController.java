@@ -1,5 +1,6 @@
 package ECom.ec_proj.product;
 
+import ECom.ec_proj.product.dto.ProductPageResponse;
 import ECom.ec_proj.product.dto.ProductRequest;
 import ECom.ec_proj.product.dto.ProductResponse;
 
@@ -26,6 +27,17 @@ public class ProductController {
     @GetMapping
     public ResponseEntity<List<ProductResponse>> findAll() {
         return ResponseEntity.ok(service.findAll());
+    }
+
+    // GET /api/products/search?q=&page=&size=
+    // Paginated catalogue listing; q filters by product name (case-insensitive). page is 0-based.
+    @GetMapping("/search")
+    public ResponseEntity<ProductPageResponse> search(
+            @RequestParam(name = "q", required = false) String query,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "" + ProductService.MAX_PAGE_SIZE) int size
+    ) {
+        return ResponseEntity.ok(service.search(query, page, size));
     }
 
     // GET /api/products/{id}
