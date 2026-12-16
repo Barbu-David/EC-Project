@@ -22,9 +22,6 @@ public class User {
     @Column(nullable = false)
     private boolean isAdmin;
 
-    @Column()
-    private String address;
-
     protected User() {
         // Required by Hibernate
     }
@@ -56,11 +53,6 @@ public class User {
 
     public String getPassword() { return password; }
     public void setPassword(String password) { this.password = password; }
-
-    public String getAddress() {
-        return address;
-    }
-    public void setAddress(String address) { this.address = address; }
 
     public boolean checkAdmin() {
         return isAdmin;

@@ -1,15 +1,17 @@
 package ECom.ec_proj.user;
 
+import ECom.ec_proj.address.AddressRepository;
+import ECom.ec_proj.cart.CartRepository;
+import ECom.ec_proj.order.OrderRepository;
 import ECom.ec_proj.user.dto.UpdateUserRequest;
 
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
-import org.springframework.data.domain.Sort;
 
-import java.util.Optional;
 import java.util.List;
 
 @Service
@@ -17,35 +19,35 @@ public class UserService {
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
+    private final OrderRepository orderRepository;
+    private final CartRepository cartRepository;
+    private final AddressRepository addressRepository;
 
-    public UserService(UserRepository userRepository, PasswordEncoder passwordEncoder) {
+    public UserService(UserRepository userRepository, PasswordEncoder passwordEncoder,
+                       OrderRepository orderRepository, CartRepository cartRepository,
+                       AddressRepository addressRepository) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
+        this.orderRepository = orderRepository;
+        this.cartRepository = cartRepository;
+        this.addressRepository = addressRepository;
     }
 
+    /** Creates a customer account. The password is stored as a bcrypt hash, never in plain text. */
+    @Transactional
     public User registerUser(String username, String email, String rawPassword) {
-        String hashedPassword = passwordEncoder.encode(rawPassword);
-        User user = new User(username, email, hashedPassword);
-        return userRepository.save(user);
-    }
+        String cleanUsername = username.trim();
+        String cleanEmail = email.trim();
 
-
-    public User authenticateUser(String username, String rawPassword) {
-
-        User user = userRepository.findByUsername(username)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.UNAUTHORIZED,
-                    "Invalid username or password"
-               ));
-
-        if (!passwordEncoder.matches(rawPassword, user.getPassword())) {
-         throw new ResponseStatusException(
-                    HttpStatus.UNAUTHORIZED,
-                "Invalid username or password"
-            );
+        if (userRepository.existsByUsernameIgnoreCase(cleanUsername)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This username is already taken.");
+        }
+        if (userRepository.existsByEmailIgnoreCase(cleanEmail)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "An account with this email already exists.");
         }
 
-       return user;
+        User user = new User(cleanUsername, cleanEmail, passwordEncoder.encode(rawPassword));
+        return userRepository.save(user);
     }
 
     public User getUserById(Long id) {
@@ -53,24 +55,24 @@ public class UserService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
     }
 
-    public User getUserByUsername(String username) {
-        return userRepository.findByUsername(username)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
-    }
-
     @Transactional
     public User updateUserProfile(Long id, UpdateUserRequest request) {
         User user = getUserById(id);
 
-        if (request.getEmail() != null && !request.getEmail().isBlank()) {
-            user.setEmail(request.getEmail());
+        String newEmail = request.email() == null ? "" : request.email().trim();
+        if (!newEmail.isEmpty() && !newEmail.equalsIgnoreCase(user.getEmail())) {
+            if (userRepository.existsByEmailIgnoreCase(newEmail)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "An account with this email already exists.");
+            }
+            user.setEmail(newEmail);
         }
-        if (request.getAddress() != null) {
-//            user.Address(request.getAddress());
-            user.setAddress(request.getAddress());
-        }
-        if (request.getNewPassword() != null && !request.getNewPassword().isBlank()) {
-            user.setPassword(passwordEncoder.encode(request.getNewPassword()));
+
+        if (request.newPassword() != null && !request.newPassword().isBlank()) {
+            if (request.currentPassword() == null
+                    || !passwordEncoder.matches(request.currentPassword(), user.getPassword())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Current password is incorrect.");
+            }
+            user.setPassword(passwordEncoder.encode(request.newPassword()));
         }
 
         return userRepository.save(user);
@@ -87,9 +89,16 @@ public class UserService {
         return userRepository.save(user);
     }
 
+    /** Customers with orders are kept, so the order history stays complete. */
     @Transactional
     public void deleteUser(Long id) {
         User user = getUserById(id);
+        if (orderRepository.existsByUserId(id)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "This user has orders and cannot be deleted.");
+        }
+        cartRepository.findByUserId(id).ifPresent(cartRepository::delete);
+        addressRepository.deleteAll(addressRepository.findByUserId(id));
         userRepository.delete(user);
     }
 }

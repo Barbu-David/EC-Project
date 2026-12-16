@@ -1,66 +1,49 @@
 import { useState } from "react";
+import { api } from "./api";
+import Link from "./Link";
 
-const API_USER = "http://localhost:8080/api/users";
-
-export default function Login({ onLoginSuccess, onGoToRegister }) {
+// A4. `next` is the page to open after logging in (e.g. /checkout).
+export default function Login({ next, onLogin }) {
     const [form, setForm] = useState({ username: "", password: "" });
     const [error, setError] = useState("");
+    const [busy, setBusy] = useState(false);
+    const justRegistered = new URLSearchParams(window.location.search).get("registered") === "1";
 
-  async function handleSubmit(e) {
-    e.preventDefault();
-    setError("");
-
-    try {
-        const response = await fetch(`${API_USER}/login`, {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json"
-            },
-            body: JSON.stringify(form)
-        });
-
-        if (!response.ok) {
-            throw new Error("Invalid username or password");
+    async function handleSubmit(e) {
+        e.preventDefault();
+        setError("");
+        setBusy(true);
+        try {
+            // the server checks the bcrypt hash and starts a session (HttpOnly cookie)
+            const user = await api("/api/auth/login", { method: "POST", body: form });
+            await onLogin(user, next);
+        } catch (err) {
+            setError(err.message);
+            setBusy(false);
         }
-
-        // Backend now returns the authenticated user's details
-        const userData = await response.json();
-
-        onLoginSuccess(userData);
-
-    } catch (err) {
-        setError(err.message);
     }
-}
 
     return (
         <section>
-            <h2>Sign In</h2>
-            {error && <p style={{ color: "red" }}>{error}</p>}
+            <h1>Log in</h1>
+            {justRegistered && !error && <p className="success">Account created. You can now log in.</p>}
+            {next && !justRegistered && <p className="muted">Please log in to continue.</p>}
+            {error && <p className="error">{error}</p>}
 
-            <form onSubmit={handleSubmit}>
-                <input
-                    placeholder="Username"
-                    required
-                    value={form.username}
-                    onChange={e => setForm({ ...form, username: e.target.value })}
-                />
-                <input
-                    type="password"
-                    placeholder="Password"
-                    required
-                    value={form.password}
-                    onChange={e => setForm({ ...form, password: e.target.value })}
-                />
-                <button type="submit">Login</button>
+            <form className="stacked-form" onSubmit={handleSubmit}>
+                <label>
+                    Username
+                    <input autoComplete="username" required value={form.username}
+                           onChange={(e) => setForm({ ...form, username: e.target.value })} />
+                </label>
+                <label>
+                    Password
+                    <input type="password" autoComplete="current-password" required value={form.password}
+                           onChange={(e) => setForm({ ...form, password: e.target.value })} />
+                </label>
+                <button type="submit" disabled={busy}>Log in</button>
             </form>
-
-            <p style={{ marginTop: "12px" }}>
-                Don&apos;t have an account?{" "}
-                <button type="button" onClick={onGoToRegister}>
-                    Register
-                </button>
-            </p>
+            <p>No account yet? <Link to="/register">Register</Link></p>
         </section>
     );
 }

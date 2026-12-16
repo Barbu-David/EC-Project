@@ -1,217 +1,161 @@
 import { useEffect, useState } from "react";
 import "./App.css";
-import Catalogue from "./Catalogue";
-import Cart from "./Cart";
-import Register from "./Register";
-import Login from "./Login";
-import Profile from "./Profile";
-import Checkout from "./Checkout";
-import AdminPanel from "./AdminPanel";
+import { api } from "./api";
+import { navigate, useLocation } from "./router";
+import Link from "./Link";
 import SearchBar from "./SearchBar";
+import Catalogue from "./Catalogue";
+import ProductPage from "./ProductPage";
+import Cart from "./Cart";
+import Checkout from "./Checkout";
+import Orders from "./Orders";
+import OrderPage from "./OrderPage";
+import Login from "./Login";
+import Register from "./Register";
+import Profile from "./Profile";
+import AdminPanel from "./AdminPanel";
 
 export default function App() {
-    const [view, setView] = useState("catalogue"); // 'catalogue' | 'cart' | 'admin' | 'login' | 'register' | 'profile'
+    const { path, search } = useLocation();
     const [currentUser, setCurrentUser] = useState(null);
+    const [sessionChecked, setSessionChecked] = useState(false);
     const [cart, setCart] = useState(null);
-    const [postLoginView, setPostLoginView] = useState("profile");
-    const [searchQuery, setSearchQuery] = useState(
-        () => new URLSearchParams(window.location.search).get("q")?.trim() ?? ""
-    );
 
-    function handleSearch(query) {
-        setSearchQuery(query);
-        setView("catalogue");
-    }
-
-    // restore guest cart from localStorage on load
+    // On load: if the server session is still valid we are logged in (load the user's saved cart);
+    // otherwise restore the guest cart whose id is kept in localStorage.
     useEffect(() => {
-        const savedCartId = localStorage.getItem("cartId");
-        if (!savedCartId) return;
-
-        fetch(`/api/carts/${savedCartId}`)
-            .then((res) => (res.ok ? res.json() : null))
-            .then((data) => {
-                if (data) setCart(data);
-                else localStorage.removeItem("cartId");
-            })
-            .catch(() => {});
+        async function restore() {
+            try {
+                setCurrentUser(await api("/api/auth/me"));
+                setCart(await api("/api/carts/me"));
+                return;
+            } catch {
+                // not logged in
+            }
+            const guestCartId = localStorage.getItem("cartId");
+            if (!guestCartId) return;
+            try {
+                setCart(await api(`/api/carts/${guestCartId}`));
+            } catch {
+                localStorage.removeItem("cartId");
+            }
+        }
+        restore().finally(() => setSessionChecked(true));
     }, []);
 
-    // Replace json msg on error
-    async function extractErrorMessage(res, fallback) {
-        try {
-            const data = await res.json();
-            if (data?.message) return data.message;
-        } catch {
-            // Response was not JSON
-        }
-        return fallback;
-    }
+    // ---------------------------------------------------------------- cart (A3)
 
-    async function ensureCartId() {
+    async function cartId() {
         if (cart?.id) return cart.id;
-
-        const url = currentUser ? `/api/carts?userId=${currentUser.id}` : "/api/carts";
-        const res = await fetch(url, { method: "POST" });
-        if (!res.ok) throw new Error("Could not create cart");
-        const created = await res.json();
+        // logged in: the user's own cart; guest: a new cart whose id is remembered in this browser
+        const created = currentUser ? await api("/api/carts/me") : await api("/api/carts", { method: "POST" });
+        if (!currentUser) localStorage.setItem("cartId", String(created.id));
         setCart(created);
-        if (!currentUser) {
-            localStorage.setItem("cartId", String(created.id));
-        }
         return created.id;
     }
 
-    async function handleAddToCart(productId, quantity = 1) {
-        const cartId = await ensureCartId();
-        const res = await fetch(`/api/carts/${cartId}/items`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ productId, quantity }),
-        });
-        if (!res.ok) {
-            throw new Error(await extractErrorMessage(res, "Could not add item to cart."));
-        }
-        setCart(await res.json());
+    async function addToCart(productId, quantity = 1) {
+        const id = await cartId();
+        setCart(await api(`/api/carts/${id}/items`, { method: "POST", body: { productId, quantity } }));
     }
 
-    async function handleUpdateQuantity(productId, quantity) {
-        if (!cart?.id) return;
-        const res = await fetch(`/api/carts/${cart.id}/items/${productId}?quantity=${quantity}`, {
-            method: "PUT",
-        });
-        if (!res.ok) {
-            throw new Error(await extractErrorMessage(res, "Could not update item quantity."));
-        }
-        setCart(await res.json());
+    async function updateQuantity(productId, quantity) {
+        setCart(await api(`/api/carts/${cart.id}/items/${productId}?quantity=${quantity}`, { method: "PUT" }));
     }
 
-    async function handleRemoveItem(productId) {
-        if (!cart?.id) return;
-        const res = await fetch(`/api/carts/${cart.id}/items/${productId}`, {
-            method: "DELETE",
-        });
-        if (!res.ok) throw new Error("Failed to remove item");
-        setCart(await res.json());
+    async function removeItem(productId) {
+        setCart(await api(`/api/carts/${cart.id}/items/${productId}`, { method: "DELETE" }));
     }
 
-    async function handleLoginSuccess(user) {
+    async function reloadCart() {
+        if (currentUser) setCart(await api("/api/carts/me"));
+    }
+
+    // ---------------------------------------------------------------- session (A4)
+
+    async function handleLogin(user, next) {
         setCurrentUser(user);
         const guestCartId = localStorage.getItem("cartId");
-
         try {
-            const res = guestCartId
-                ? await fetch(`/api/carts/${guestCartId}/attach/${user.id}`, { method: "POST" })
-                : await fetch(`/api/carts/user/${user.id}`);
-
-            if (res.ok) {
-                setCart(await res.json());
-                localStorage.removeItem("cartId");
-            }
+            // what was added as a guest joins the cart saved in the account
+            setCart(guestCartId
+                ? await api(`/api/carts/${guestCartId}/attach`, { method: "POST" })
+                : await api("/api/carts/me"));
         } catch {
-            // Keep user logged in even if cart sync fails
+            // stay logged in even if the cart could not be loaded
         }
-
-        setView(postLoginView);
-        setPostLoginView("profile");
-    }
-
-    function handleLogout() {
-        setCurrentUser(null);
-        setCart(null);
         localStorage.removeItem("cartId");
-        setView("catalogue");
+        navigate(next || "/");
     }
 
-    function handleCheckoutClick() {
-        if (currentUser) {
-            setView("checkout");
-        } else {
-            setPostLoginView("checkout");
-            setView("login");
+    async function handleLogout() {
+        try {
+            await api("/api/auth/logout", { method: "POST" });
+        } catch {
+            // the session may already be gone
+        }
+        setCurrentUser(null);
+        setCart(null); // the cart stays saved on the server for the next login
+        navigate("/");
+    }
+
+    // ---------------------------------------------------------------- pages
+
+    function page() {
+        const [, section, id] = path.split("/"); // "/orders/5" -> ["", "orders", "5"]
+        const loginFirst = <Login next={path + search} onLogin={handleLogin} />;
+
+        switch (section) {
+            case "":
+                return <Catalogue search={search} onAddToCart={addToCart} />;
+            case "products":
+                return <ProductPage key={id} productId={id} user={currentUser} onAddToCart={addToCart} />;
+            case "cart":
+                return <Cart cart={cart} onUpdateQuantity={updateQuantity} onRemoveItem={removeItem} />;
+            case "checkout":
+                return currentUser ? <Checkout cart={cart} /> : loginFirst;
+            case "orders":
+                if (!currentUser) return loginFirst;
+                return id ? <OrderPage key={id} orderId={id} onPaymentConfirmed={reloadCart} /> : <Orders />;
+            case "account":
+                return currentUser ? <Profile user={currentUser} onUpdateUser={setCurrentUser} /> : loginFirst;
+            case "login":
+                return <Login next={new URLSearchParams(search).get("next")} onLogin={handleLogin} />;
+            case "register":
+                return <Register />;
+            case "admin":
+                if (!currentUser) return loginFirst;
+                return currentUser.isAdmin ? <AdminPanel currentUser={currentUser} /> : <p>Administrators only.</p>;
+            default:
+                return <p>Page not found. <Link to="/">Back to the shop</Link></p>;
         }
     }
 
-    async function handleOrderPlaced() {
-        if (!currentUser) return;
-        const res = await fetch(`/api/carts/user/${currentUser.id}`);
-        if (res.ok) setCart(await res.json());
-    }
+    const query = path === "/" ? new URLSearchParams(search).get("q") ?? "" : "";
 
     return (
-        <main style={{ width: "min(1000px, 92vw)", margin: "0 auto" }}>
-            <nav className="main-nav" style={{ marginBottom: "20px" }}>
-                <button onClick={() => setView("catalogue")}>Catalogue</button>
-                <button onClick={() => setView("cart")}>
-                    Cart ({cart?.totalItems ?? 0})
-                </button>
-                <button onClick={() => setView("admin")}>Admin panel</button>
-                {!currentUser ? (
-                    <>
-                        <button onClick={() => { setPostLoginView("profile"); setView("login"); }}>
-                            Login
-                        </button>
-                        <button onClick={() => setView("register")}>Register</button>
-                    </>
-                ) : (
-                    <>
-                        <button onClick={() => setView("profile")}>
-                            Account ({currentUser.username})
-                        </button>
-                        <button onClick={handleLogout}>Logout</button>
-                    </>
-                )}
-                <SearchBar query={searchQuery} onSearch={handleSearch} />
-            </nav>
-
-            <hr />
-
-            {view === "catalogue" && (
-                <Catalogue
-                    query={searchQuery}
-                    onClearSearch={() => setSearchQuery("")}
-                    onAddToCart={handleAddToCart}
-                />
-            )}
-
-            {view === "cart" && (
-                <Cart
-                    cart={cart}
-                    isLoggedIn={Boolean(currentUser)}
-                    onUpdateQuantity={handleUpdateQuantity}
-                    onRemoveItem={handleRemoveItem}
-                    onCheckout={handleCheckoutClick}
-                />
-            )}
-
-            {view === "checkout" && currentUser && (
-                <Checkout
-                    user={currentUser}
-                    cart={cart}
-                    onOrderPlaced={handleOrderPlaced}
-                    onBackToCart={() => setView("cart")}
-                />
-            )}
-
-            {view === "admin" && <AdminPanel />}
-
-            {view === "register" && (
-                <Register onRegisterSuccess={() => setView("login")} />
-            )}
-
-            {view === "login" && (
-                <Login
-                    onLoginSuccess={handleLoginSuccess}
-                    onGoToRegister={() => setView("register")}
-                />
-            )}
-
-            {view === "profile" && currentUser && (
-                <Profile
-                    user={currentUser}
-                    onUpdateUser={(updatedUser) => setCurrentUser(updatedUser)}
-                />
-            )}
-        </main>
+        <>
+            <header className="site-header">
+                <Link to="/" className="logo">♞ Chess Corner</Link>
+                <SearchBar query={query} onSearch={(q) => navigate(q ? `/?q=${encodeURIComponent(q)}` : "/")} />
+                <nav className="main-nav">
+                    <Link to="/cart">Cart ({cart?.totalItems ?? 0})</Link>
+                    {currentUser ? (
+                        <>
+                            <Link to="/orders">My orders</Link>
+                            <Link to="/account">{currentUser.username}</Link>
+                            {currentUser.isAdmin && <Link to="/admin">Admin</Link>}
+                            <button type="button" className="link-button" onClick={handleLogout}>Log out</button>
+                        </>
+                    ) : (
+                        <>
+                            <Link to="/login">Log in</Link>
+                            <Link to="/register">Register</Link>
+                        </>
+                    )}
+                </nav>
+            </header>
+            <main>{sessionChecked ? page() : <p>Loading...</p>}</main>
+        </>
     );
 }

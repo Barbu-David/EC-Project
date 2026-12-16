@@ -3,13 +3,16 @@ package ECom.ec_proj.product;
 import org.springframework.data.jpa.domain.Specification;
 
 /**
- * Reusable query building blocks for product search.
- * Each method returns a filter that can be combined with the others
- * (e.g. category, price range, availability for B1 later on).
+ * Reusable query building blocks for product search. Each method returns one filter;
+ * a null argument means "no filter" (matches everything). ProductService combines them with AND.
  */
 public final class ProductSpecifications {
 
     private ProductSpecifications() {
+    }
+
+    private static Specification<Product> any() {
+        return (root, cq, cb) -> cb.conjunction();
     }
 
     /**
@@ -18,7 +21,7 @@ public final class ProductSpecifications {
      */
     public static Specification<Product> nameContains(String query) {
         if (query == null || query.isBlank()) {
-            return (root, cq, cb) -> cb.conjunction();
+            return any();
         }
         String escaped = query.trim().toLowerCase()
                 .replace("\\", "\\\\")
@@ -27,5 +30,41 @@ public final class ProductSpecifications {
         String pattern = "%" + escaped + "%";
 
         return (root, cq, cb) -> cb.like(cb.lower(root.get("name")), pattern, '\\');
+    }
+
+    public static Specification<Product> inCategory(Long categoryId) {
+        if (categoryId == null) {
+            return any();
+        }
+        return (root, cq, cb) -> cb.equal(root.get("category").get("id"), categoryId);
+    }
+
+    public static Specification<Product> priceAtLeast(Long minCents) {
+        if (minCents == null) {
+            return any();
+        }
+        return (root, cq, cb) -> cb.greaterThanOrEqualTo(root.get("priceCents"), minCents);
+    }
+
+    public static Specification<Product> priceAtMost(Long maxCents) {
+        if (maxCents == null) {
+            return any();
+        }
+        return (root, cq, cb) -> cb.lessThanOrEqualTo(root.get("priceCents"), maxCents);
+    }
+
+    public static Specification<Product> inStock(boolean onlyInStock) {
+        if (!onlyInStock) {
+            return any();
+        }
+        return (root, cq, cb) -> cb.greaterThan(root.get("stock"), 0);
+    }
+
+    public static Specification<Product> matching(ProductSearchCriteria c) {
+        return nameContains(c.query())
+                .and(inCategory(c.categoryId()))
+                .and(priceAtLeast(c.minPriceCents()))
+                .and(priceAtMost(c.maxPriceCents()))
+                .and(inStock(c.inStockOnly()));
     }
 }

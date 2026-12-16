@@ -13,6 +13,10 @@ public class StripeConfig {
 
     @PostConstruct
     public void init() {
+        // this project only ever uses Stripe test mode
+        if (secretKey.startsWith("sk_live") || secretKey.startsWith("rk_live")) {
+            throw new IllegalStateException("A live Stripe key was configured. Use a test key (sk_test_...).");
+        }
         Stripe.apiKey = secretKey;
     }
 }

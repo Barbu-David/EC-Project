@@ -44,6 +44,23 @@ public class AddressDetails {
         this.apartment = apartment;
     }
 
+    /** Copies the fields a customer typed (trimmed; empty apartment becomes null). */
+    public static AddressDetails from(AddressInput input) {
+        String apartment = input.apartment() == null || input.apartment().isBlank() ? null : input.apartment().trim();
+        return new AddressDetails(input.country().trim(), input.city().trim(), input.postalCode().trim(),
+                input.street().trim(), input.houseNumber().trim(), apartment);
+    }
+
+    public AddressDetails copy() {
+        return new AddressDetails(country, city, postalCode, street, houseNumber, apartment);
+    }
+
+    /** e.g. "Strada Lunga 1, Apt 4, 400000 Cluj-Napoca, Romania" */
+    public String toSingleLine() {
+        String apt = apartment == null ? "" : ", Apt " + apartment;
+        return street + " " + houseNumber + apt + ", " + postalCode + " " + city + ", " + country;
+    }
+
     public String getCountry() { return country; }
     public void setCountry(String country) { this.country = country; }
 

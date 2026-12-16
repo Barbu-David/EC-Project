@@ -1,0 +1,34 @@
+# Seed catalogue for the demo store: category | name | price in cents | stock | description
+# Images are generated from this file by tools/generate_seed_images.py (images/seed/<slug>.jpg).
+Chess Sets|Classic Wooden Chess Set|8900|12|Hand-finished boxwood and sheesham pieces with a 45 cm folding board that doubles as a storage box. A dependable first "real" set for home and club play.
+Chess Sets|Tournament Plastic Set|2490|40|Weighted, regulation-size plastic pieces (95 mm king) with a green and white roll-up vinyl board. The standard choice for clubs and schools.
+Chess Sets|Magnetic Travel Chess|1590|25|A 20 cm magnetic board with pieces that stay put on trains, planes and bumpy car rides. Folds flat to slip into a backpack.
+Chess Sets|Walnut Collector's Set|24900|3|Ebonised and natural walnut pieces with felted bases on an inlaid walnut and maple board. Made for display shelves and special gifts.
+Chess Sets|Beginner's Learning Set|1990|30|Pieces printed with their moves on the base and a board with labelled squares. Takes a child from the first move to the first game.
+Chess Sets|Glass Chess Set|4490|8|Frosted and clear glass pieces on a mirrored glass board. A decorative set that still plays a proper game.
+Chess Sets|Pocket Wallet Chess|990|50|A leather-look wallet with a flat magnetic board and piece tiles. Analyse a position anywhere in under a minute.
+Chess Sets|Giant Garden Chess|39900|1|Weather-resistant pieces with a 64 cm king and a roll-out mat for patios, parks and school yards.
+Chess Books|First Steps in Chess|1490|35|A gentle beginner's guide: how the pieces move, basic checkmates and simple tactics, with 200 puzzles to practise on.
+Chess Books|Opening Principles Explained|2290|20|Learn why openings work instead of memorising moves: centre control, development and king safety, illustrated with model games.
+Chess Books|1001 Tactical Puzzles|1890|25|Forks, pins, skewers and mating nets sorted by theme and difficulty. Ideal for daily training.
+Chess Books|Endgame Essentials|2490|15|The endgames every club player must know, from king and pawn to rook endings, explained one idea at a time.
+Chess Books|Strategy for Club Players|2790|10|Pawn structures, weak squares and planning in the middlegame, with exercises at the end of each chapter.
+Chess Books|A Short History of Chess|1990|0|From its origins in India to computer engines: fifteen centuries of the game, its champions and its legends.
+Chess Books|Checkmate Patterns Workbook|1590|18|Thirty classic mating patterns with fill-in diagrams. Spot the pattern and the mate follows.
+Chess Books|Coaching Kids at Chess|2590|6|Lesson plans, games and classroom tips for parents, teachers and junior club coaches.
+Chess Clocks|Basic Digital Chess Clock|2990|20|An easy-to-use clock with the common time controls built in, including increment and delay modes.
+Chess Clocks|Tournament Digital Clock|6990|10|An approved-style digital clock with custom multi-stage time controls, move counter and silent buttons.
+Chess Clocks|Analog Wooden Clock|5490|5|A traditional mechanical clock in a wooden case with flag indicators. No batteries needed.
+Chess Clocks|Blitz Training Clock|3490|12|Large buttons and a bright display for fast games, with 1, 3 and 5 minute presets.
+Chess Clocks|Compact Travel Clock|2490|15|A slim, lightweight clock that fits in a chess bag pocket. Runs for a year on two AAA batteries.
+Chess Clocks|Club Clock Pack (5 clocks)|12900|1|Five basic digital clocks at a club price, for schools, clubs and simultaneous exhibitions.
+Chess Clocks|Pro Bluetooth Clock|8990|0|A digital clock that records the time spent on each move and syncs it to your phone for review.
+Chess Clocks|Hourglass Timer Set|1290|30|A pair of three-minute sand timers for relaxed games and teaching kids about time.
+Accessories|Padded Chess Bag|2990|15|Holds a roll-up board, a full set of pieces, a clock and a scorebook, with a padded shoulder strap.
+Accessories|Scorebook (50 games)|690|60|A spiral-bound scorebook with numbered notation sheets for fifty games, plus a page for opening notes.
+Accessories|Notation Pads (100 sheets)|490|80|Carbonless duplicate notation sheets, one copy for you and one for the arbiter.
+Accessories|Replacement Queen Set|590|40|Two extra queens (one per colour) in standard tournament size, for promotions and lost pieces.
+Accessories|Demonstration Board|11900|2|A 90 cm magnetic wall board with large pieces, for lessons, lectures and club analysis.
+Accessories|Knight Coffee Mug|1290|25|A ceramic mug with a hand-drawn knight. Holds enough coffee for a long endgame.
+Accessories|Chess Playing Cards|890|35|A deck of playing cards illustrated with chess pieces: kings, queens and knights included.
+Accessories|Roll-up Vinyl Board|990|45|A tournament-size roll-up board with algebraic notation on the edges. Rolls up into any bag.

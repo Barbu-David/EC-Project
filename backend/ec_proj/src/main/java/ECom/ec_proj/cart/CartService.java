@@ -41,8 +41,8 @@ public class CartService {
         return toResponse(saved);
     }
 
-    public CartResponse getCart(Long cartId) {
-        return toResponse(findCart(cartId));
+    public CartResponse getCart(Long cartId, Long requesterId) {
+        return toResponse(findAccessibleCart(cartId, requesterId));
     }
 
     @Transactional
@@ -56,12 +56,12 @@ public class CartService {
     }
 
     @Transactional
-    public CartResponse addItem(Long cartId, Long productId, int quantity) {
+    public CartResponse addItem(Long cartId, Long requesterId, Long productId, int quantity) {
         if (quantity < 1) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Quantity must be at least 1");
         }
 
-        Cart cart = findCart(cartId);
+        Cart cart = findAccessibleCart(cartId, requesterId);
         Product product = findProduct(productId);
 
         Optional<CartItem> existing = cart.getItems().stream()
@@ -86,8 +86,8 @@ public class CartService {
     }
 
     @Transactional
-    public CartResponse updateItemQuantity(Long cartId, Long productId, int quantity) {
-        Cart cart = findCart(cartId);
+    public CartResponse updateItemQuantity(Long cartId, Long requesterId, Long productId, int quantity) {
+        Cart cart = findAccessibleCart(cartId, requesterId);
 
         if (quantity <= 0) {
             cart.getItems().removeIf(i -> i.getProduct().getId().equals(productId));
@@ -111,15 +111,15 @@ public class CartService {
     }
 
     @Transactional
-    public CartResponse removeItem(Long cartId, Long productId) {
-        Cart cart = findCart(cartId);
+    public CartResponse removeItem(Long cartId, Long requesterId, Long productId) {
+        Cart cart = findAccessibleCart(cartId, requesterId);
         cart.getItems().removeIf(i -> i.getProduct().getId().equals(productId));
         return toResponse(cartRepository.save(cart));
     }
 
     @Transactional
     public CartResponse attachOrMergeCart(Long guestCartId, Long userId) {
-        Cart guestCart = findCart(guestCartId);
+        Cart guestCart = findAccessibleCart(guestCartId, userId);
         User user = findUser(userId);
 
         if (guestCart.getUser() != null && guestCart.getUser().getId().equals(userId)) {
@@ -156,6 +156,18 @@ public class CartService {
     private Cart findCart(Long cartId) {
         return cartRepository.findById(cartId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Cart not found: " + cartId));
+    }
+
+    /**
+     * Guest carts (no owner) can be used by whoever has the id.
+     * A user's cart can only be used by that user; anyone else gets 404 so ids are not leaked.
+     */
+    private Cart findAccessibleCart(Long cartId, Long requesterId) {
+        Cart cart = findCart(cartId);
+        if (cart.getUser() != null && !cart.getUser().getId().equals(requesterId)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Cart not found: " + cartId);
+        }
+        return cart;
     }
 
     private Product findProduct(Long productId) {

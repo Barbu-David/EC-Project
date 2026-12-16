@@ -2,13 +2,9 @@ package ECom.ec_proj.order;
 
 import ECom.ec_proj.product.Product;
 import jakarta.persistence.*;
-import java.math.BigDecimal;
 
 @Entity
-@Table(
-        name = "order_items",
-        uniqueConstraints = @UniqueConstraint(columnNames = {"order_id", "product_id"})
-)
+@Table(name = "order_items")
 public class OrderItem {
 
     @Id
@@ -26,28 +22,26 @@ public class OrderItem {
     @Column(nullable = false)
     private int quantity;
 
-    // Snapshot of price at the moment the order was placed
-    @Column(name = "price_per_unit", nullable = false, precision = 10, scale = 2)
-    private BigDecimal pricePerUnit;
+    // price at the moment of the order
+    @Column(name = "unit_price_cents", nullable = false)
+    private long unitPriceCents;
 
     protected OrderItem() {
         // Required by Hibernate
     }
 
-    public OrderItem(Product product, int quantity, BigDecimal pricePerUnit) {
+    public OrderItem(Product product, int quantity, long unitPriceCents) {
         this.product = product;
         this.quantity = quantity;
-        this.pricePerUnit = pricePerUnit;
+        this.unitPriceCents = unitPriceCents;
     }
 
+    void setOrder(Order order) { this.order = order; } // managed by Order.addItem()
+
     public Long getId() { return id; }
-
     public Order getOrder() { return order; }
-    void setOrder(Order order) { this.order = order; } // package-private; managed by Order.addItem()
-
     public Product getProduct() { return product; }
-
     public int getQuantity() { return quantity; }
-
-    public BigDecimal getPricePerUnit() { return pricePerUnit; }
+    public long getUnitPriceCents() { return unitPriceCents; }
+    public long getLineTotalCents() { return unitPriceCents * quantity; }
 }

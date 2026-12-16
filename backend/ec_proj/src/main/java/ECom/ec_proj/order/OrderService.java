@@ -3,313 +3,259 @@ package ECom.ec_proj.order;
 import ECom.ec_proj.address.Address;
 import ECom.ec_proj.address.AddressDetails;
 import ECom.ec_proj.address.AddressRepository;
-import ECom.ec_proj.cart.CartItem;
 import ECom.ec_proj.cart.Cart;
+import ECom.ec_proj.cart.CartItem;
 import ECom.ec_proj.cart.CartRepository;
 import ECom.ec_proj.code.DiscountCode;
-import ECom.ec_proj.code.DiscountCodeRepository;
-import ECom.ec_proj.code.DiscountCodeUsage;
-import ECom.ec_proj.code.DiscountCodeUsageRepository;
-import ECom.ec_proj.order.dto.AddressInput;
+import ECom.ec_proj.code.DiscountCodeService;
+import ECom.ec_proj.email.ConfirmationEmail;
 import ECom.ec_proj.order.dto.CheckoutRequest;
-import ECom.ec_proj.order.dto.DiscountPreviewResponse;
-import ECom.ec_proj.order.dto.OrderResponse;
+import ECom.ec_proj.order.dto.CheckoutResponse;
+import ECom.ec_proj.order.dto.QuoteRequest;
+import ECom.ec_proj.order.dto.QuoteResponse;
+import ECom.ec_proj.payment.PaymentGateway;
 import ECom.ec_proj.product.Product;
+import ECom.ec_proj.product.ProductRepository;
 import ECom.ec_proj.user.User;
-import ECom.ec_proj.user.UserRepository;
+import ECom.ec_proj.user.UserService;
+import jakarta.persistence.EntityManager;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.math.BigDecimal;
-import java.math.RoundingMode;
-
-import com.stripe.exception.StripeException;
-import com.stripe.model.PaymentIntent;
-import com.stripe.param.PaymentIntentCreateParams;
-
-import ECom.ec_proj.order.dto.AdminOrderResponse;
-import ECom.ec_proj.order.dto.AdminOrderResponse.AdminOrderItemResponse;
-import org.springframework.data.domain.Sort;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 
 @Service
 @Transactional(readOnly = true)
 public class OrderService {
 
+    private static final Logger log = LoggerFactory.getLogger(OrderService.class);
+
+    /** How long an unpaid order holds its products for the customer who started checkout. */
+    public static final int RESERVATION_MINUTES = 15;
+
     private final OrderRepository orderRepository;
     private final CartRepository cartRepository;
-    private final UserRepository userRepository;
     private final AddressRepository addressRepository;
-    private final DiscountCodeRepository discountCodeRepository;
-    private final DiscountCodeUsageRepository usageRepository;
+    private final ProductRepository productRepository;
+    private final UserService userService;
+    private final DiscountCodeService discountCodeService;
+    private final PaymentGateway paymentGateway;
+    private final ApplicationEventPublisher events;
+    private final EntityManager entityManager;
 
-    public OrderService(
-            OrderRepository orderRepository,
-            CartRepository cartRepository,
-            UserRepository userRepository,
-            AddressRepository addressRepository,
-            DiscountCodeRepository discountCodeRepository,
-            DiscountCodeUsageRepository usageRepository
-    ) {
+    public OrderService(OrderRepository orderRepository, CartRepository cartRepository,
+                        AddressRepository addressRepository, ProductRepository productRepository,
+                        UserService userService, DiscountCodeService discountCodeService,
+                        PaymentGateway paymentGateway, ApplicationEventPublisher events,
+                        EntityManager entityManager) {
         this.orderRepository = orderRepository;
         this.cartRepository = cartRepository;
-        this.userRepository = userRepository;
         this.addressRepository = addressRepository;
-        this.discountCodeRepository = discountCodeRepository;
-        this.usageRepository = usageRepository;
+        this.productRepository = productRepository;
+        this.userService = userService;
+        this.discountCodeService = discountCodeService;
+        this.paymentGateway = paymentGateway;
+        this.events = events;
+        this.entityManager = entityManager;
     }
 
-    public DiscountPreviewResponse validateDiscountCode(Long userId, String rawCode) {
-        DiscountCode code = resolveValidDiscountCode(userId, rawCode);
-        return new DiscountPreviewResponse(code.getCode(), code.getDiscountPercentage());
+    // ---------------------------------------------------------------- checkout (A5)
+
+    /** The order summary for the current cart, delivery method and discount code. */
+    public QuoteResponse quote(Long userId, QuoteRequest request) {
+        List<CartItem> items = nonEmptyCart(userId).getItems();
+        DiscountCode code = findCode(request.discountCode());
+        OrderTotals totals = OrderTotals.calculate(items, code, request.deliveryMethod());
+        return QuoteResponse.of(totals, code == null ? null : code.getCode());
     }
 
+    /** Creates a NEW (unpaid) order from the cart and a Stripe payment for its total. */
     @Transactional
-    public OrderResponse checkout(CheckoutRequest request) {
-        User user = userRepository.findById(request.userId())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+    public CheckoutResponse checkout(Long userId, CheckoutRequest request) {
+        User user = userService.getUserById(userId);
+        List<CartItem> items = nonEmptyCart(userId).getItems();
 
-        Cart cart = cartRepository.findByUserId(user.getId())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Shopping cart not found"));
+        // Starting checkout again replaces this customer's earlier unpaid orders, so they stop
+        // holding stock. (If one of them gets paid anyway, the webhook refunds it.)
+        orderRepository.findByUserIdAndStatus(userId, OrderStatus.NEW)
+                .forEach(old -> old.setStatus(OrderStatus.CANCELLED));
 
-        if (cart.getItems().isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Your cart is empty.");
+        checkAvailability(items, userId);
+
+        DiscountCode code = findCode(request.discountCode());
+        OrderTotals totals = OrderTotals.calculate(items, code, request.deliveryMethod());
+        AddressDetails address = shippingAddress(user, request);
+
+        Order order = new Order(user, address, request.deliveryMethod(), code, totals);
+        for (CartItem item : items) {
+            Product product = item.getProduct();
+            order.addItem(new OrderItem(product, item.getQuantity(), product.getPriceCents()));
         }
+        orderRepository.save(order);
 
-        AddressDetails shippingAddress = resolveShippingAddress(user, request);
+        PaymentGateway.CreatedPayment payment = paymentGateway.createPayment(totals.totalCents(), order.getId());
+        order.setStripePaymentIntentId(payment.paymentIntentId());
 
-        BigDecimal subtotal = BigDecimal.ZERO;
-        for (CartItem cartItem : cart.getItems()) {
-            Product product = cartItem.getProduct();
-            if (cartItem.getQuantity() > product.getStock()) {
-                throw new ResponseStatusException(
-                        HttpStatus.BAD_REQUEST,
-                        "Only " + product.getStock() + " in stock for " + product.getName()
-                );
-            }
-            BigDecimal unitPrice = BigDecimal.valueOf(product.getPriceCents(), 2);
-            subtotal = subtotal.add(unitPrice.multiply(BigDecimal.valueOf(cartItem.getQuantity())));
-        }
-
-        DiscountCode appliedCode = null;
-        BigDecimal totalPrice = subtotal;
-
-        if (request.discountCode() != null && !request.discountCode().isBlank()) {
-            appliedCode = resolveValidDiscountCode(user.getId(), request.discountCode());
-            BigDecimal multiplier = BigDecimal.ONE.subtract(
-                    appliedCode.getDiscountPercentage().divide(BigDecimal.valueOf(100), 6, RoundingMode.HALF_UP)
-            );
-            totalPrice = subtotal.multiply(multiplier).setScale(2, RoundingMode.HALF_UP);
-        }
-
-        // save order as PENDING
-        Order order = new Order(user, shippingAddress, totalPrice, appliedCode);
-        for (CartItem cartItem : cart.getItems()) {
-            Product product = cartItem.getProduct();
-            BigDecimal unitPrice = BigDecimal.valueOf(product.getPriceCents(), 2);
-            order.addItem(new OrderItem(product, cartItem.getQuantity(), unitPrice));
-        }
-        Order savedOrder = orderRepository.save(order);
-
-        // create stripe PaymentIntent (expects amt in cents)
-        long amountInCents = totalPrice.movePointRight(2).longValueExact();
-        PaymentIntentCreateParams params = PaymentIntentCreateParams.builder()
-                .setAmount(amountInCents)
-                .setCurrency("usd")
-                .putMetadata("orderId", savedOrder.getId().toString())
-                .setAutomaticPaymentMethods(
-                        PaymentIntentCreateParams.AutomaticPaymentMethods.builder()
-                                .setEnabled(true)
-                                .build()
-                )
-                .build();
-
-        PaymentIntent intent;
-        try {
-            intent = PaymentIntent.create(params);
-        } catch (StripeException e) {
-            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Payment initialization failed: " + e.getMessage());
-        }
-
-        savedOrder.setStripePaymentIntentId(intent.getId());
-        orderRepository.save(savedOrder);
-
-        return new OrderResponse(
-                savedOrder.getId(),
-                savedOrder.getStatus(),
-                savedOrder.getTotalPrice(),
-                appliedCode != null ? appliedCode.getCode() : null,
-                savedOrder.getPlacedAt(),
-                intent.getClientSecret()
-        );
+        return new CheckoutResponse(order.getId(), totals.totalCents(), payment.clientSecret());
     }
 
+    // ---------------------------------------------------------------- payment confirmation (A6, A7)
+
+    /**
+     * Called only from the Stripe webhook (payment_intent.succeeded), never from the browser.
+     * Takes the ordered units out of stock with a conditional UPDATE: if another order already
+     * took the last unit, this order is cancelled and the payment is refunded.
+     */
     @Transactional
     public void markOrderPaid(Long orderId) {
         Order order = orderRepository.findById(orderId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found: " + orderId));
 
-        // check for duplicate webhook from stripe
-        if (order.getStatus() == OrderStatus.PAID) {
+        if (order.getStatus().isPaid()) {
+            return; // Stripe may send the same event more than once
+        }
+        if (order.getStatus() == OrderStatus.CANCELLED) {
+            log.warn("Payment received for cancelled order {}; refunding", orderId);
+            refund(order);
             return;
         }
 
-        order.setStatus(OrderStatus.PAID);
-
-        // decrement stock
+        List<OrderItem> taken = new ArrayList<>();
         for (OrderItem item : order.getItems()) {
-            Product product = item.getProduct();
-            int updatedStock = Math.max(0, product.getStock() - item.getQuantity());
-            product.update(
-                    product.getName(),
-                    product.getDescription(),
-                    product.getPriceCents(),
-                    updatedStock
-            );
+            boolean inStock = productRepository.decreaseStockIfAvailable(item.getProduct().getId(), item.getQuantity()) == 1;
+            if (!inStock) {
+                taken.forEach(t -> productRepository.increaseStock(t.getProduct().getId(), t.getQuantity()));
+                order.setStatus(OrderStatus.CANCELLED);
+                refreshProducts(order);
+                log.warn("Order {} was paid but {} is sold out; cancelled and refunded", orderId, item.getProduct().getName());
+                refund(order);
+                return;
+            }
+            taken.add(item);
         }
+        refreshProducts(order);
 
-        // record discount code usage
-        DiscountCode code = order.getDiscountCode();
-        if (code != null && !usageRepository.existsByUserIdAndDiscountCodeId(order.getUser().getId(), code.getId())) {
-            code.incrementUsage();
-            usageRepository.save(new DiscountCodeUsage(order.getUser(), code));
+        order.setStatus(OrderStatus.PAID);
+        if (order.getDiscountCode() != null) {
+            order.getDiscountCode().recordUse();
         }
+        cartRepository.findByUserId(order.getUser().getId()).ifPresent(cart -> cart.getItems().clear());
 
-        // clear cart
-        cartRepository.findByUserId(order.getUser().getId()).ifPresent(cart -> {
-            cart.getItems().clear();
-            cartRepository.save(cart);
-        });
-
-        orderRepository.save(order);
+        events.publishEvent(new OrderPaidEvent(order.getId(), ConfirmationEmail.forOrder(order))); // B6
     }
 
-    private AddressDetails resolveShippingAddress(User user, CheckoutRequest request) {
+    // ---------------------------------------------------------------- order history (A8)
+
+    public List<Order> ordersOf(Long userId) {
+        return orderRepository.findByUserIdOrderByPlacedAtDesc(userId);
+    }
+
+    public Order orderOf(Long userId, Long orderId) {
+        return orderRepository.findByIdAndUserId(orderId, userId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found"));
+    }
+
+    // ---------------------------------------------------------------- administration (A9)
+
+    public List<Order> allOrders(OrderStatus status) {
+        return status == null
+                ? orderRepository.findAllByOrderByPlacedAtDesc()
+                : orderRepository.findByStatusOrderByPlacedAtDesc(status);
+    }
+
+    /**
+     * Only the transitions in OrderStatus.adminTransitions() are allowed.
+     * Cancelling a paid order puts its stock back and refunds the payment.
+     */
+    @Transactional
+    public Order updateStatus(Long orderId, OrderStatus newStatus) {
+        Order order = find(orderId);
+        OrderStatus current = order.getStatus();
+        if (current == newStatus) {
+            return order;
+        }
+        if (!current.adminTransitions().contains(newStatus)) {
+            String reason = newStatus == OrderStatus.PAID
+                    ? "Orders become PAID only when the payment processor confirms the payment."
+                    : "Cannot change an order from " + current + " to " + newStatus + ".";
+            throw new ResponseStatusException(HttpStatus.CONFLICT, reason);
+        }
+
+        if (newStatus == OrderStatus.CANCELLED && current.isPaid()) {
+            order.getItems().forEach(i -> productRepository.increaseStock(i.getProduct().getId(), i.getQuantity()));
+            refreshProducts(order);
+            refund(order);
+        }
+        order.setStatus(newStatus);
+        return order;
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private Order find(Long orderId) {
+        return orderRepository.findById(orderId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found: " + orderId));
+    }
+
+    private Cart nonEmptyCart(Long userId) {
+        Cart cart = cartRepository.findByUserId(userId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Your cart is empty."));
+        if (cart.getItems().isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Your cart is empty.");
+        }
+        return cart;
+    }
+
+    private DiscountCode findCode(String rawCode) {
+        return rawCode == null || rawCode.isBlank() ? null : discountCodeService.findUsableCode(rawCode);
+    }
+
+    /** Stock minus what other customers' recent unpaid orders are holding must cover every cart line. */
+    private void checkAvailability(List<CartItem> items, Long userId) {
+        LocalDateTime since = LocalDateTime.now().minusMinutes(RESERVATION_MINUTES);
+        for (CartItem item : items) {
+            Product product = item.getProduct();
+            long available = product.getStock() - orderRepository.reservedQuantity(product.getId(), since, userId);
+            if (item.getQuantity() > available) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, available <= 0
+                        ? product.getName() + " is no longer available."
+                        : "Only " + available + " available for " + product.getName() + ".");
+            }
+        }
+    }
+
+    private AddressDetails shippingAddress(User user, CheckoutRequest request) {
         if (request.savedAddressId() != null) {
             Address saved = addressRepository.findById(request.savedAddressId())
+                    .filter(a -> a.getUser().getId().equals(user.getId()))
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Saved address not found"));
-            if (!saved.getUser().getId().equals(user.getId())) {
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Address does not belong to this user");
-            }
-            AddressDetails d = saved.getDetails();
-            // copy into embeddable snapshot for Order
-            return new AddressDetails(
-                    d.getCountry(), d.getCity(), d.getPostalCode(),
-                    d.getStreet(), d.getHouseNumber(), d.getApartment()
-            );
+            return saved.getDetails().copy();
         }
-
-        AddressInput input = request.newAddress();
-        if (input == null
-                || isBlank(input.country())
-                || isBlank(input.city())
-                || isBlank(input.postalCode())
-                || isBlank(input.street())
-                || isBlank(input.houseNumber())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Please complete all required shipping address fields.");
+        if (request.newAddress() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Please choose a delivery address.");
         }
-
-        AddressDetails details = new AddressDetails(
-                input.country().trim(),
-                input.city().trim(),
-                input.postalCode().trim(),
-                input.street().trim(),
-                input.houseNumber().trim(),
-                isBlank(input.apartment()) ? null : input.apartment().trim()
-        );
-
+        AddressDetails details = AddressDetails.from(request.newAddress());
         if (request.saveAddress()) {
-            addressRepository.save(new Address(user, new AddressDetails(
-                    details.getCountry(), details.getCity(), details.getPostalCode(),
-                    details.getStreet(), details.getHouseNumber(), details.getApartment()
-            )));
+            addressRepository.save(new Address(user, details.copy()));
         }
-
         return details;
     }
 
-    private DiscountCode resolveValidDiscountCode(Long userId, String rawCode) {
-        String normalized = rawCode.trim().toUpperCase();
-        DiscountCode code = discountCodeRepository.findByCode(normalized)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid discount code."));
-
-        if (!code.isActive()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "This discount code is no longer active.");
+    private void refund(Order order) {
+        if (order.getStripePaymentIntentId() != null) {
+            paymentGateway.refund(order.getStripePaymentIntentId());
         }
-        if (!code.hasUsagesRemaining()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "This discount code has reached its usage limit.");
-        }
-        if (usageRepository.existsByUserIdAndDiscountCodeId(userId, code.getId())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "You have already used this discount code.");
-        }
-        return code;
     }
 
-    private boolean isBlank(String s) {
-        return s == null || s.isBlank();
-    }
-
-    public List<AdminOrderResponse> getAllOrders() {
-        return orderRepository.findAll(Sort.by(Sort.Direction.DESC, "placedAt")).stream()
-                .map(this::toAdminOrderResponse)
-                .toList();
-    }
-
-    @Transactional
-    public AdminOrderResponse updateOrderStatus(Long orderId, OrderStatus status) {
-        Order order = orderRepository.findById(orderId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found: " + orderId));
-
-        if (status == OrderStatus.PAID && order.getStatus() == OrderStatus.PENDING) {
-            markOrderPaid(orderId);
-            order = orderRepository.findById(orderId).orElseThrow();
-        } else {
-            order.setStatus(status);
-            order = orderRepository.save(order);
-        }
-
-        return toAdminOrderResponse(order);
-    }
-
-    @Transactional
-    public void deleteOrder(Long orderId) {
-        Order order = orderRepository.findById(orderId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found: " + orderId));
-        orderRepository.delete(order);
-    }
-
-    private AdminOrderResponse toAdminOrderResponse(Order order) {
-        AddressDetails a = order.getShippingAddress();
-        String addressSummary = (a == null) ? "—" : String.format(
-                "%s %s%s, %s %s, %s",
-                a.getStreet(),
-                a.getHouseNumber(),
-                (a.getApartment() != null && !a.getApartment().isBlank()) ? " (Apt " + a.getApartment() + ")" : "",
-                a.getPostalCode(),
-                a.getCity(),
-                a.getCountry()
-        );
-
-        List<AdminOrderItemResponse> itemResponses = order.getItems().stream()
-                .map(item -> new AdminOrderItemResponse(
-                        item.getProduct().getName(),
-                        item.getQuantity(),
-                        item.getPricePerUnit()
-                ))
-                .toList();
-
-        return new AdminOrderResponse(
-                order.getId(),
-                order.getUser().getUsername(),
-                order.getUser().getEmail(),
-                order.getStatus(),
-                order.getTotalPrice(),
-                order.getDiscountCode() != null ? order.getDiscountCode().getCode() : null,
-                order.getPlacedAt(),
-                addressSummary,
-                itemResponses
-        );
+    // the stock UPDATE queries bypass loaded entities; reload them so they show the new stock
+    private void refreshProducts(Order order) {
+        order.getItems().forEach(i -> entityManager.refresh(i.getProduct()));
     }
 }

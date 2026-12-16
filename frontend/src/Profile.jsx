@@ -1,71 +1,54 @@
 import { useState } from "react";
+import { api } from "./api";
+import AddressBook from "./AddressBook";
+import Link from "./Link";
 
-const API_USER = "http://localhost:8080/api/users";
-
+// A4: account details, password change and saved addresses.
 export default function Profile({ user, onUpdateUser }) {
-    const [form, setForm] = useState({
-        email: user.email || "",
-        address: user.address || "",
-        newPassword: ""
-    });
-    const [message, setMessage] = useState("");
-    const [error, setError] = useState("");
+    const [form, setForm] = useState({ email: user.email, currentPassword: "", newPassword: "" });
+    const [message, setMessage] = useState({ text: "", isError: false });
 
-    async function handleUpdate(e) {
+    async function handleSubmit(e) {
         e.preventDefault();
-        setError("");
-        setMessage("");
-
         try {
-            const response = await fetch(`${API_USER}/${user.id}`, {
+            const updated = await api("/api/users/me", {
                 method: "PUT",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(form)
+                body: { email: form.email, currentPassword: form.currentPassword || null, newPassword: form.newPassword || null },
             });
-
-            if (!response.ok) {
-                throw new Error(`Failed to update profile (${response.status})`);
-            }
-
-            const updatedUser = await response.json();
-            setMessage("Profile updated successfully!");
-            setForm({ ...form, newPassword: "" });
-            onUpdateUser(updatedUser);
+            onUpdateUser(updated);
+            setForm({ ...form, currentPassword: "", newPassword: "" });
+            setMessage({ text: "Your account was updated.", isError: false });
         } catch (err) {
-            setError(err.message);
+            setMessage({ text: err.message, isError: true });
         }
     }
 
     return (
         <section>
-            <h2>My Account Details</h2>
-            <p><strong>Username:</strong> {user.username}</p>
-            <p><strong>Role:</strong> {user.isAdmin ? "Administrator" : "Customer"}</p>
+            <h1>My account</h1>
+            <p>Logged in as <strong>{user.username}</strong>{user.isAdmin && " (administrator)"}. <Link to="/orders">See my orders</Link></p>
 
-            {error && <p style={{ color: "red" }}>{error}</p>}
-            {message && <p style={{ color: "green" }}>{message}</p>}
-
-            <h3>Edit Profile</h3>
-            <form onSubmit={handleUpdate}>
-                <input
-                    type="email"
-                    placeholder="New Email"
-                    value={form.email}
-                    onChange={e => setForm({ ...form, email: e.target.value })}
-                />
-                <input
-                    placeholder="Shipping Address"
-                    value={form.address}
-                    onChange={e => setForm({ ...form, address: e.target.value })}
-                />
-                <input
-                    type="password"
-                    placeholder="New Password (optional)"
-                    value={form.newPassword}
-                    onChange={e => setForm({ ...form, newPassword: e.target.value })}
-                />
-                <button type="submit">Save Changes</button>
+            <form className="stacked-form" onSubmit={handleSubmit}>
+                <h2>Account details</h2>
+                {message.text && <p className={message.isError ? "error" : "success"}>{message.text}</p>}
+                <label>
+                    Email
+                    <input type="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+                </label>
+                <label>
+                    Current password (only to change the password)
+                    <input type="password" autoComplete="current-password" value={form.currentPassword}
+                           onChange={(e) => setForm({ ...form, currentPassword: e.target.value })} />
+                </label>
+                <label>
+                    New password
+                    <input type="password" autoComplete="new-password" minLength={8} maxLength={72} value={form.newPassword}
+                           onChange={(e) => setForm({ ...form, newPassword: e.target.value })} />
+                </label>
+                <button type="submit">Save</button>
             </form>
+
+            <AddressBook />
         </section>
     );
 }

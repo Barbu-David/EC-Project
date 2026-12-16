@@ -1,143 +1,169 @@
-import { useEffect, useState } from "react";
-import ProductImages from "./ProductImages";
+import { useState } from "react";
+import { api, formatPrice } from "./api";
+import { useFetch } from "./useFetch";
 
+const EMPTY_FORM = { name: "", description: "", price: "", stock: "0", categoryId: "", images: [] };
 
-
-
-const API = "http://localhost:8080/api/products";
-const empty = {
-    name: "", description: "", price: "", stock: "0", images: ""
-};
-
-async function request(url, options) {
-    const r = await fetch(url, options);
-    if (!r.ok) throw new Error(`Request failed: ${r.status}`);
-    return r.status === 204 ? null : r.json();
-}
-
+// A9: product management with image upload.
 export default function Products() {
-    const [products, setProducts] = useState([]);
-    const [form, setForm] = useState(empty);
-    const [editing, setEditing] = useState(null);
+    const { data: products, reload } = useFetch("/api/products");
+    const { data: categories } = useFetch("/api/categories");
+    const [form, setForm] = useState(EMPTY_FORM);
+    const [editingId, setEditingId] = useState(null);
     const [error, setError] = useState("");
-
-    async function refresh() {
-        setProducts(await request(API));
-    }
-
-    useEffect(() => {
-        refresh().catch(e => setError(e.message));
-    }, []);
+    const [uploading, setUploading] = useState(false);
 
     function edit(p) {
-        setEditing(p.id);
+        setEditingId(p.id);
         setForm({
             name: p.name,
             description: p.description,
             price: (p.priceCents / 100).toFixed(2),
             stock: String(p.stock),
-            images: (p.images || []).join(", ")
+            categoryId: p.categoryId ? String(p.categoryId) : "",
+            images: p.images,
         });
-        
+        setError("");
+        window.scrollTo(0, 0);
+    }
+
+    function cancel() {
+        setEditingId(null);
+        setForm(EMPTY_FORM);
+    }
+
+    async function uploadImage(e) {
+        const file = e.target.files[0];
+        e.target.value = "";
+        if (!file) return;
+        setError("");
+        setUploading(true);
+        try {
+            const body = new FormData();
+            body.append("file", file);
+            const { url } = await api("/api/admin/images", { method: "POST", body });
+            setForm((f) => ({ ...f, images: [...f.images, url] }));
+        } catch (err) {
+            setError(err.message);
+        } finally {
+            setUploading(false);
+        }
     }
 
     async function save(e) {
         e.preventDefault();
         setError("");
-
         try {
-            await request(editing ? `${API}/${editing}` : API, {
-                method: editing ? "PUT" : "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
+            await api(editingId ? `/api/products/${editingId}` : "/api/products", {
+                method: editingId ? "PUT" : "POST",
+                body: {
                     name: form.name,
                     description: form.description,
                     priceCents: Math.round(Number(form.price) * 100),
                     stock: Number(form.stock),
-                    images: form.images.split(",").map(s => s.trim()).filter(Boolean)
-                })
+                    categoryId: form.categoryId ? Number(form.categoryId) : null,
+                    images: form.images,
+                },
             });
-
-            setForm(empty);
-            setEditing(null);
-            await refresh();
-        } catch (e) {
-            setError(e.message);
+            cancel();
+            reload();
+        } catch (err) {
+            setError(err.message);
         }
     }
 
-    async function remove(id) {
-        if (!window.confirm("Delete this product?")) return;
-
+    async function remove(p) {
+        if (!window.confirm(`Delete "${p.name}"?`)) return;
+        setError("");
         try {
-            await request(`${API}/${id}`, { method: "DELETE" });
-            await refresh();
-        } catch (e) {
-            setError(e.message);
+            await api(`/api/products/${p.id}`, { method: "DELETE" });
+            reload();
+        } catch (err) {
+            setError(err.message);
         }
     }
 
     return (
         <section>
-            <h1>Products</h1>
+            <form className="stacked-form wide" onSubmit={save}>
+                <h2>{editingId ? "Edit product" : "Add a product"}</h2>
+                {error && <p className="error">{error}</p>}
+                <label>
+                    Name
+                    <input required maxLength={255} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+                </label>
+                <label>
+                    Description
+                    <textarea required maxLength={2000} rows={3} value={form.description}
+                              onChange={(e) => setForm({ ...form, description: e.target.value })} />
+                </label>
+                <div className="row">
+                    <label>
+                        Price ($)
+                        <input type="number" min="0" step="0.01" required value={form.price}
+                               onChange={(e) => setForm({ ...form, price: e.target.value })} />
+                    </label>
+                    <label>
+                        Stock
+                        <input type="number" min="0" step="1" required value={form.stock}
+                               onChange={(e) => setForm({ ...form, stock: e.target.value })} />
+                    </label>
+                    <label>
+                        Category
+                        <select value={form.categoryId} onChange={(e) => setForm({ ...form, categoryId: e.target.value })}>
+                            <option value="">None</option>
+                            {categories?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                        </select>
+                    </label>
+                </div>
 
-            {error && <p>{error}</p>}
+                <div>
+                    Images
+                    <div className="image-list">
+                        {form.images.map((url) => (
+                            <figure key={url}>
+                                <img src={url} alt="" />
+                                <button type="button" className="link-button"
+                                        onClick={() => setForm({ ...form, images: form.images.filter((u) => u !== url) })}>
+                                    Remove
+                                </button>
+                            </figure>
+                        ))}
+                    </div>
+                    <label className="inline">
+                        Upload (JPEG, PNG or WebP, max 5 MB)
+                        <input type="file" accept="image/jpeg,image/png,image/webp" disabled={uploading} onChange={uploadImage} />
+                    </label>
+                </div>
 
-            <form onSubmit={save}>
-                <input placeholder="Name" required
-                       value={form.name}
-                       onChange={e => setForm({ ...form, name: e.target.value })} />
-
-                <input placeholder="Description" required
-                       value={form.description}
-                       onChange={e => setForm({ ...form, description: e.target.value })} />
-
-                <input type="number" placeholder="Price" min="0" step="0.01" required
-                       value={form.price}
-                       onChange={e => setForm({ ...form, price: e.target.value })} />
-
-                <input type="number" placeholder="Stock" min="0" step="1" required
-                       value={form.stock}
-                       onChange={e => setForm({ ...form, stock: e.target.value })} />
-                <input placeholder="JPEG image URLs (comma separated)"
-                        value={form.images}
-                        onChange={e => setForm({...form, images: e.target.value})}/>
-
-                <button>{editing ? "Update" : "Add"}</button>
-                {editing && <button type="button" onClick={() => {
-                    setEditing(null);
-                    setForm(empty);
-                }}>Cancel</button>}
+                <div className="actions">
+                    {editingId && <button type="button" onClick={cancel}>Cancel</button>}
+                    <button type="submit" disabled={uploading}>{editingId ? "Save changes" : "Add product"}</button>
+                </div>
             </form>
 
-            <table>
-                <thead>
-                <tr>
-                    <th>Name</th>
-                    <th>Description</th>
-                    <th>Price</th>
-                    <th>Stock</th>
-                    <th>Images</th>
-                    <th>Actions</th>
-                </tr>
-                </thead>
-                <tbody>
-                {products.map(p => (
-                    <tr key={p.id}>
-                        <td>{p.name}</td>
-                        <td>{p.description}</td>
-                        <td>{(p.priceCents / 100).toFixed(2)}</td>
-                        <td>{p.stock}</td>
-                    
-                        <td><ProductImages images={p.images} /></td>
-                        <td>
-                            <button onClick={() => edit(p)}>Edit</button>
-                            <button onClick={() => remove(p.id)}>Delete</button>
-                        </td>
-                    </tr>
-                ))}
-                </tbody>
-            </table>
+            <div className="table-wrap">
+                <table>
+                    <thead>
+                    <tr><th></th><th>Name</th><th>Category</th><th>Price</th><th>Stock</th><th></th></tr>
+                    </thead>
+                    <tbody>
+                    {products?.map((p) => (
+                        <tr key={p.id}>
+                            <td>{p.images[0] && <img className="thumb" src={p.images[0]} alt="" />}</td>
+                            <td>{p.name}</td>
+                            <td>{p.categoryName ?? "-"}</td>
+                            <td>{formatPrice(p.priceCents)}</td>
+                            <td>{p.stock}</td>
+                            <td className="nowrap">
+                                <button type="button" onClick={() => edit(p)}>Edit</button>{" "}
+                                <button type="button" onClick={() => remove(p)}>Delete</button>
+                            </td>
+                        </tr>
+                    ))}
+                    </tbody>
+                </table>
+            </div>
         </section>
     );
 }

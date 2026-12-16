@@ -1,65 +1,48 @@
 import { useState } from "react";
+import { api } from "./api";
+import { navigate } from "./router";
 
-const API_USER = "http://localhost:8080/api/users";
-
-export default function Register({ onRegisterSuccess }) {
+// A4: creates a customer account. The rules are checked again on the server.
+export default function Register() {
     const [form, setForm] = useState({ username: "", email: "", password: "" });
-    const [message, setMessage] = useState("");
     const [error, setError] = useState("");
+    const [busy, setBusy] = useState(false);
 
     async function handleSubmit(e) {
         e.preventDefault();
         setError("");
-        setMessage("");
-
+        setBusy(true);
         try {
-            const response = await fetch(`${API_USER}/register`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(form)
-            });
-
-            if (!response.ok) {
-                throw new Error(`Registration failed (${response.status})`);
-            }
-
-            const user = await response.json();
-            setMessage("Account created successfully! You can now log in.");
-            setForm({ username: "", email: "", password: "" });
-            if (onRegisterSuccess) onRegisterSuccess(user);
+            await api("/api/auth/register", { method: "POST", body: form });
+            navigate("/login?registered=1");
         } catch (err) {
             setError(err.message);
+            setBusy(false);
         }
     }
 
     return (
         <section>
-            <h2>Create Account</h2>
-            {error && <p style={{ color: "red" }}>{error}</p>}
-            {message && <p style={{ color: "green" }}>{message}</p>}
+            <h1>Create an account</h1>
+            {error && <p className="error">{error}</p>}
 
-            <form onSubmit={handleSubmit}>
-                <input
-                    placeholder="Username"
-                    required
-                    value={form.username}
-                    onChange={e => setForm({ ...form, username: e.target.value })}
-                />
-                <input
-                    type="email"
-                    placeholder="Email"
-                    required
-                    value={form.email}
-                    onChange={e => setForm({ ...form, email: e.target.value })}
-                />
-                <input
-                    type="password"
-                    placeholder="Password"
-                    required
-                    value={form.password}
-                    onChange={e => setForm({ ...form, password: e.target.value })}
-                />
-                <button type="submit">Sign Up</button>
+            <form className="stacked-form" onSubmit={handleSubmit}>
+                <label>
+                    Username (3-50 letters, digits, . _ -)
+                    <input autoComplete="username" required minLength={3} maxLength={50} pattern="[A-Za-z0-9._\-]+"
+                           value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} />
+                </label>
+                <label>
+                    Email
+                    <input type="email" autoComplete="email" required maxLength={255}
+                           value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+                </label>
+                <label>
+                    Password (at least 8 characters)
+                    <input type="password" autoComplete="new-password" required minLength={8} maxLength={72}
+                           value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+                </label>
+                <button type="submit" disabled={busy}>Create account</button>
             </form>
         </section>
     );

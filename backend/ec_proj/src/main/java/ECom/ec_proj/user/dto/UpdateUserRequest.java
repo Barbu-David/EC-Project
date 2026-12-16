@@ -1,18 +1,16 @@
 package ECom.ec_proj.user.dto;
 
-public class UpdateUserRequest {
-    private String email;
-    private String address;
-    private String newPassword;
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.Size;
 
-    public UpdateUserRequest() {}
+/** Profile changes. Every field is optional; changing the password requires the current one. */
+public record UpdateUserRequest(
+        @Email(message = "Email address is not valid")
+        @Size(max = 254)
+        String email,
 
-    public String getEmail() { return email; }
-    public void setEmail(String email) { this.email = email; }
+        String currentPassword,
 
-    public String getAddress() { return address; }
-    public void setAddress(String address) { this.address = address; }
-
-    public String getNewPassword() { return newPassword; }
-    public void setNewPassword(String newPassword) { this.newPassword = newPassword; }
-}
+        @Size(min = 8, max = 72, message = "New password must be 8-72 characters")
+        String newPassword
+) {}

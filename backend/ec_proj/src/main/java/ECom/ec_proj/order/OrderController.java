@@ -1,15 +1,15 @@
 package ECom.ec_proj.order;
 
-import ECom.ec_proj.order.dto.CheckoutRequest;
-import ECom.ec_proj.order.dto.DiscountPreviewResponse;
-import ECom.ec_proj.order.dto.OrderResponse;
+import ECom.ec_proj.auth.AppUserPrincipal;
+import ECom.ec_proj.order.dto.*;
 import jakarta.validation.Valid;
-import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
-import ECom.ec_proj.order.dto.AdminOrderResponse;
+import java.util.Arrays;
 import java.util.List;
 
+/** Checkout (A5) and order history (A8). The customer is always the logged-in user. */
 @RestController
 @RequestMapping("/api/orders")
 public class OrderController {
@@ -20,35 +20,29 @@ public class OrderController {
         this.orderService = orderService;
     }
 
-    @GetMapping("/validate-code")
-    public ResponseEntity<DiscountPreviewResponse> validateCode(
-            @RequestParam Long userId,
-            @RequestParam String code
-    ) {
-        return ResponseEntity.ok(orderService.validateDiscountCode(userId, code));
+    @GetMapping("/delivery-methods")
+    public List<DeliveryMethodResponse> deliveryMethods() {
+        return Arrays.stream(DeliveryMethod.values()).map(DeliveryMethodResponse::from).toList();
+    }
+
+    @PostMapping("/quote")
+    public QuoteResponse quote(@AuthenticationPrincipal AppUserPrincipal me, @Valid @RequestBody QuoteRequest request) {
+        return orderService.quote(me.getId(), request);
     }
 
     @PostMapping("/checkout")
-    public ResponseEntity<OrderResponse> checkout(@Valid @RequestBody CheckoutRequest request) {
-        return ResponseEntity.ok(orderService.checkout(request));
+    public CheckoutResponse checkout(@AuthenticationPrincipal AppUserPrincipal me,
+                                     @Valid @RequestBody CheckoutRequest request) {
+        return orderService.checkout(me.getId(), request);
     }
 
     @GetMapping
-    public ResponseEntity<List<AdminOrderResponse>> getAllOrders() {
-        return ResponseEntity.ok(orderService.getAllOrders());
+    public List<OrderResponse> myOrders(@AuthenticationPrincipal AppUserPrincipal me) {
+        return orderService.ordersOf(me.getId()).stream().map(OrderResponse::from).toList();
     }
 
-    @PutMapping("/{id}/status")
-    public ResponseEntity<AdminOrderResponse> updateStatus(
-            @PathVariable Long id,
-            @RequestParam OrderStatus status
-    ) {
-        return ResponseEntity.ok(orderService.updateOrderStatus(id, status));
-    }
-
-    @DeleteMapping("/{id}")
-    public ResponseEntity<Void> deleteOrder(@PathVariable Long id) {
-        orderService.deleteOrder(id);
-        return ResponseEntity.noContent().build();
+    @GetMapping("/{id}")
+    public OrderResponse myOrder(@AuthenticationPrincipal AppUserPrincipal me, @PathVariable Long id) {
+        return OrderResponse.from(orderService.orderOf(me.getId(), id));
     }
 }

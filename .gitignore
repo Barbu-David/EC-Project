@@ -1,1 +1,5 @@
+# secrets: only .env.example belongs in the repository
 .env
+
+# runtime data: SQLite database and uploaded images (recreated and seeded on first start)
+data/

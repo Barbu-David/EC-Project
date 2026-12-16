@@ -1,8 +1,10 @@
 package ECom.ec_proj.code;
 
 import jakarta.persistence.*;
-import java.math.BigDecimal;
 
+import java.time.LocalDate;
+
+/** B5: a discount code with an expiry date and a maximum number of uses. */
 @Entity
 @Table(name = "discount_codes")
 public class DiscountCode {
@@ -11,24 +13,32 @@ public class DiscountCode {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(nullable = false, unique = true, length = 50)
+    @Column(nullable = false, unique = true, length = 30)
     private String code;
 
-    // redemptions allowed (null = unlimited)
-    @Column(name = "max_usages")
-    private Integer maxUsages;
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20)
+    private DiscountType type;
 
-    @Column(name = "current_usages", nullable = false)
-    private int currentUsages = 0;
+    // percent (PERCENTAGE) or cents (FIXED_AMOUNT)
+    @Column(name = "discount_value", nullable = false)
+    private long value;
 
-    // percentage value
-    @Column(name = "discount_percentage", nullable = false, precision = 5, scale = 2)
-    private BigDecimal discountPercentage;
+    // last day the code can be used
+    @Column(name = "expires_on", nullable = false)
+    private LocalDate expiresOn;
+
+    // null = unlimited
+    @Column(name = "max_uses")
+    private Integer maxUses;
+
+    @Column(name = "times_used", nullable = false)
+    private int timesUsed = 0;
 
     @Column(nullable = false)
     private boolean active = true;
 
-    // prevents two simultaneous checkouts from exceeding maxUsages
+    // two payments using the last allowed use at the same time cannot both increase timesUsed
     @Version
     private Long version;
 
@@ -36,37 +46,46 @@ public class DiscountCode {
         // Required by Hibernate
     }
 
-    public DiscountCode(String code, Integer maxUsages, BigDecimal discountPercentage) {
-        this.code = code.trim().toUpperCase();
-        this.maxUsages = maxUsages;
-        this.discountPercentage = discountPercentage;
+    public DiscountCode(String code, DiscountType type, long value, LocalDate expiresOn, Integer maxUses) {
+        this.code = normalize(code);
+        this.type = type;
+        this.value = value;
+        this.expiresOn = expiresOn;
+        this.maxUses = maxUses;
     }
 
-    public boolean hasUsagesRemaining() {
-        return maxUsages == null || currentUsages < maxUsages;
+    public static String normalize(String code) {
+        return code.trim().toUpperCase();
     }
 
-    public void incrementUsage() {
-        if (!hasUsagesRemaining()) {
-            throw new IllegalStateException("Discount code usage limit reached.");
-        }
-        this.currentUsages++;
+    /** Why the code cannot be used today, or null if it can. */
+    public String problemOn(LocalDate today) {
+        if (!active) return "This discount code is no longer active.";
+        if (today.isAfter(expiresOn)) return "This discount code has expired.";
+        if (maxUses != null && timesUsed >= maxUses) return "This discount code has reached its usage limit.";
+        return null;
+    }
+
+    /** Cents taken off a subtotal; never more than the subtotal itself. */
+    public long discountFor(long subtotalCents) {
+        long discount = switch (type) {
+            case PERCENTAGE -> Math.round(subtotalCents * value / 100.0);
+            case FIXED_AMOUNT -> value;
+        };
+        return Math.min(discount, subtotalCents);
+    }
+
+    public void recordUse() {
+        timesUsed++;
     }
 
     public Long getId() { return id; }
-
     public String getCode() { return code; }
-    public void setCode(String code) { this.code = code.trim().toUpperCase(); }
-
-    public Integer getMaxUsages() { return maxUsages; }
-    public void setMaxUsages(Integer maxUsages) { this.maxUsages = maxUsages; }
-
-    public int getCurrentUsages() { return currentUsages; }
-
-    public BigDecimal getDiscountPercentage() { return discountPercentage; }
-    public void setDiscountPercentage(BigDecimal discountPercentage) {
-        this.discountPercentage = discountPercentage;
-    }
+    public DiscountType getType() { return type; }
+    public long getValue() { return value; }
+    public LocalDate getExpiresOn() { return expiresOn; }
+    public Integer getMaxUses() { return maxUses; }
+    public int getTimesUsed() { return timesUsed; }
 
     public boolean isActive() { return active; }
     public void setActive(boolean active) { this.active = active; }

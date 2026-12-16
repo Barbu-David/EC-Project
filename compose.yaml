@@ -1,47 +1,51 @@
-
+# Start everything: docker compose up --build    (shop: http://localhost:3000)
+# Run the tests:    docker compose run --rm tests
 services:
 
   backend:
     build:
       context: ./backend/ec_proj
-      dockerfile: Dockerfile
-
     container_name: ec-backend
-
     ports:
       - "8080:8080"
-
     volumes:
-     - ./data:/app/data
-
+      - ./data:/app/data        # SQLite database (shop.db) and uploaded images
     environment:
-      SPRING_DATASOURCE_URL: jdbc:sqlite:/app/data/app.db
-      SPRING_DATASOURCE_DRIVER_CLASS_NAME: org.sqlite.JDBC
-      SPRING_JPA_DATABASE_PLATFORM: ECom.ec_proj.config.AppSQLiteDialect
-      SPRING_JPA_HIBERNATE_DDL_AUTO: update
-
+      TZ: ${TZ:-Europe/Bucharest}  # order dates and the daily sales chart use the shop's time zone
     env_file:
-      - .env
+      - path: .env
+        required: false
 
   frontend:
     build:
       context: ./frontend
-      dockerfile: Dockerfile
-
+      args:
+        VITE_STRIPE_PUBLISHABLE_KEY: ${STRIPE_PUBLISHABLE_KEY:-}
     container_name: ec-frontend
-
     ports:
       - "3000:80"
-
     depends_on:
       - backend
 
+  # forwards Stripe test-mode payment events to the backend webhook (A6)
   stripe-cli:
     image: stripe/stripe-cli:latest
     depends_on:
       - backend
     command: >
       listen
-      --api-key ${STRIPE_SECRET_KEY}
-      --events payment_intent.succeeded
+      --api-key ${STRIPE_SECRET_KEY:-}
+      --events payment_intent.succeeded,payment_intent.payment_failed
       --forward-to http://backend:8080/api/webhooks/stripe
+
+  # A12: docker compose run --rm tests
+  tests:
+    build:
+      context: ./backend/ec_proj
+      target: test
+    profiles: ["test"]
+    volumes:
+      - gradle-cache:/root/.gradle
+
+volumes:
+  gradle-cache:

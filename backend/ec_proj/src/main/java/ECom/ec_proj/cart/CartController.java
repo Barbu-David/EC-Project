@@ -1,11 +1,18 @@
 package ECom.ec_proj.cart;
 
+import ECom.ec_proj.auth.AppUserPrincipal;
 import ECom.ec_proj.cart.dto.CartItemRequest;
 import ECom.ec_proj.cart.dto.CartResponse;
 import jakarta.validation.Valid;
-import org.springframework.http.ResponseEntity;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
+/**
+ * Carts work for guests too (the cart id is kept in localStorage).
+ * A cart that belongs to a user can only be used by that user while logged in.
+ */
 @RestController
 @RequestMapping("/api/carts")
 public class CartController {
@@ -16,51 +23,66 @@ public class CartController {
         this.service = service;
     }
 
+    private static Long userId(AppUserPrincipal principal) {
+        return principal == null ? null : principal.getId();
+    }
+
+    // creates a guest cart; a logged-in user gets their own (persistent) cart
     @PostMapping
-    public ResponseEntity<CartResponse> createCart(@RequestParam(required = false) Long userId) {
-        return ResponseEntity.ok(service.createCart(userId));
+    public CartResponse createCart(@AuthenticationPrincipal AppUserPrincipal principal) {
+        return service.createCart(userId(principal));
+    }
+
+    @GetMapping("/me")
+    public CartResponse getMyCart(@AuthenticationPrincipal AppUserPrincipal principal) {
+        if (principal == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Please log in");
+        }
+        return service.getOrCreateUserCart(principal.getId());
     }
 
     @GetMapping("/{cartId}")
-    public ResponseEntity<CartResponse> getCart(@PathVariable Long cartId) {
-        return ResponseEntity.ok(service.getCart(cartId));
-    }
-
-    @GetMapping("/user/{userId}")
-    public ResponseEntity<CartResponse> getOrCreateUserCart(@PathVariable Long userId) {
-        return ResponseEntity.ok(service.getOrCreateUserCart(userId));
+    public CartResponse getCart(@AuthenticationPrincipal AppUserPrincipal principal, @PathVariable Long cartId) {
+        return service.getCart(cartId, userId(principal));
     }
 
     @PostMapping("/{cartId}/items")
-    public ResponseEntity<CartResponse> addItem(
+    public CartResponse addItem(
+            @AuthenticationPrincipal AppUserPrincipal principal,
             @PathVariable Long cartId,
             @Valid @RequestBody CartItemRequest request
     ) {
-        return ResponseEntity.ok(service.addItem(cartId, request.productId(), request.quantity()));
+        return service.addItem(cartId, userId(principal), request.productId(), request.quantity());
     }
 
     @PutMapping("/{cartId}/items/{productId}")
-    public ResponseEntity<CartResponse> updateItemQuantity(
+    public CartResponse updateItemQuantity(
+            @AuthenticationPrincipal AppUserPrincipal principal,
             @PathVariable Long cartId,
             @PathVariable Long productId,
             @RequestParam int quantity
     ) {
-        return ResponseEntity.ok(service.updateItemQuantity(cartId, productId, quantity));
+        return service.updateItemQuantity(cartId, userId(principal), productId, quantity);
     }
 
     @DeleteMapping("/{cartId}/items/{productId}")
-    public ResponseEntity<CartResponse> removeItem(
+    public CartResponse removeItem(
+            @AuthenticationPrincipal AppUserPrincipal principal,
             @PathVariable Long cartId,
             @PathVariable Long productId
     ) {
-        return ResponseEntity.ok(service.removeItem(cartId, productId));
+        return service.removeItem(cartId, userId(principal), productId);
     }
 
-    @PostMapping("/{cartId}/attach/{userId}")
-    public ResponseEntity<CartResponse> attachOrMergeCart(
-            @PathVariable Long cartId,
-            @PathVariable Long userId
+    // after login: move the guest cart's items into the user's cart
+    @PostMapping("/{cartId}/attach")
+    public CartResponse attachOrMergeCart(
+            @AuthenticationPrincipal AppUserPrincipal principal,
+            @PathVariable Long cartId
     ) {
-        return ResponseEntity.ok(service.attachOrMergeCart(cartId, userId));
+        if (principal == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Please log in");
+        }
+        return service.attachOrMergeCart(cartId, principal.getId());
     }
 }

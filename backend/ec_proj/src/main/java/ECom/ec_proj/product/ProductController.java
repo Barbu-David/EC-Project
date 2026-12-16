@@ -6,8 +6,10 @@ import ECom.ec_proj.product.dto.ProductResponse;
 
 import jakarta.validation.Valid;
 
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 import java.net.URI;
@@ -29,15 +31,28 @@ public class ProductController {
         return ResponseEntity.ok(service.findAll());
     }
 
-    // GET /api/products/search?q=&page=&size=
-    // Paginated catalogue listing; q filters by product name (case-insensitive). page is 0-based.
+    // GET /api/products/search?q=&category=&minPriceCents=&maxPriceCents=&inStock=&sort=&page=&size=
+    // Paginated catalogue listing (A1/A2) with combinable filters and sorting (B1). page is 0-based.
+    // sort: name (default), price_asc, price_desc, newest, oldest
     @GetMapping("/search")
     public ResponseEntity<ProductPageResponse> search(
             @RequestParam(name = "q", required = false) String query,
+            @RequestParam(name = "category", required = false) Long categoryId,
+            @RequestParam(required = false) Long minPriceCents,
+            @RequestParam(required = false) Long maxPriceCents,
+            @RequestParam(defaultValue = "false") boolean inStock,
+            @RequestParam(required = false) String sort,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "" + ProductService.MAX_PAGE_SIZE) int size
     ) {
-        return ResponseEntity.ok(service.search(query, page, size));
+        ProductSort productSort = ProductSort.fromParam(sort);
+        if (productSort == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Unknown sort '" + sort + "'. Use name, price_asc, price_desc, newest or oldest.");
+        }
+        ProductSearchCriteria criteria = new ProductSearchCriteria(
+                query, categoryId, minPriceCents, maxPriceCents, inStock, productSort);
+        return ResponseEntity.ok(service.search(criteria, page, size));
     }
 
     // GET /api/products/{id}

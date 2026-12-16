@@ -1,41 +1,23 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { api, formatDate, formatPrice, ORDER_STATUS_LABELS } from "./api";
+import { useFetch } from "./useFetch";
 
-const STATUSES = ["PENDING", "PAID", "SHIPPED", "DELIVERED", "CANCELLED"];
-
+// A9: all orders, filterable by status. Only the allowed next statuses are offered
+// (the server checks them again); PAID is set only by the payment webhook.
 export default function AdminOrders() {
-    const [orders, setOrders] = useState([]);
+    const [status, setStatus] = useState("");
+    const { data: orders, error: loadError, reload } = useFetch(`/api/admin/orders${status ? `?status=${status}` : ""}`);
     const [error, setError] = useState("");
 
-    async function refresh() {
-        const res = await fetch("/api/orders");
-        if (!res.ok) throw new Error(`Failed to load orders (${res.status})`);
-        setOrders(await res.json());
-    }
-
-    useEffect(() => {
-        refresh().catch((e) => setError(e.message));
-    }, []);
-
-    async function handleStatusChange(orderId, newStatus) {
-        setError("");
-        try {
-            const res = await fetch(`/api/orders/${orderId}/status?status=${newStatus}`, {
-                method: "PUT",
-            });
-            if (!res.ok) throw new Error(`Failed to update status (${res.status})`);
-            await refresh();
-        } catch (err) {
-            setError(err.message);
+    async function changeStatus(order, newStatus) {
+        if (newStatus === "CANCELLED"
+            && !window.confirm(`Cancel order #${order.id}? A paid order is refunded and its stock is put back.`)) {
+            return;
         }
-    }
-
-    async function handleDelete(orderId) {
-        if (!window.confirm(`Delete order #${orderId}?`)) return;
         setError("");
         try {
-            const res = await fetch(`/api/orders/${orderId}`, { method: "DELETE" });
-            if (!res.ok) throw new Error(`Failed to delete order (${res.status})`);
-            await refresh();
+            await api(`/api/admin/orders/${order.id}/status?status=${newStatus}`, { method: "PUT" });
+            reload();
         } catch (err) {
             setError(err.message);
         }
@@ -43,64 +25,49 @@ export default function AdminOrders() {
 
     return (
         <section>
-            <h2>Orders</h2>
-            {error && <p style={{ color: "crimson" }}>{error}</p>}
+            <label className="inline">
+                Status
+                <select value={status} onChange={(e) => setStatus(e.target.value)}>
+                    <option value="">All</option>
+                    {Object.entries(ORDER_STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+            </label>
+            {(error || loadError) && <p className="error">{error || loadError}</p>}
+            {orders?.length === 0 && <p>No orders{status && " with this status"}.</p>}
 
-            {orders.length === 0 ? (
-                <p>No orders yet.</p>
-            ) : (
-                <table style={{ width: "100%", borderCollapse: "collapse" }}>
+            <div className="table-wrap">
+                <table>
                     <thead>
-                    <tr>
-                        <th align="left">ID</th>
-                        <th align="left">Customer</th>
-                        <th align="left">Items</th>
-                        <th align="left">Shipping Address</th>
-                        <th align="left">Total</th>
-                        <th align="left">Status</th>
-                        <th align="left">Actions</th>
-                    </tr>
+                    <tr><th>Order</th><th>Customer</th><th>Products</th><th>Total</th><th>Status</th></tr>
                     </thead>
                     <tbody>
-                    {orders.map((o) => (
-                        <tr key={o.id} style={{ borderTop: "1px solid #ddd", verticalAlign: "top" }}>
-                            <td style={{ padding: "8px 0" }}>#{o.id}</td>
+                    {orders?.map((o) => (
+                        <tr key={o.id}>
+                            <td>#{o.id}<br /><small className="muted">{formatDate(o.placedAt)}</small></td>
+                            <td>{o.username}<br /><small className="muted">{o.email}</small><br /><small>{o.shippingAddress}</small></td>
                             <td>
-                                <div>{o.username}</div>
-                                <small>{o.userEmail}</small>
+                                {o.items.map((i) => <div key={i.productId}>{i.quantity} x {i.productName}</div>)}
+                                <small className="muted">{o.deliveryMethod}</small>
+                            </td>
+                            <td className="nowrap">
+                                {formatPrice(o.totalCents)}
+                                {o.discountCode && <><br /><small className="muted">code {o.discountCode}</small></>}
                             </td>
                             <td>
-                                {o.items.map((item, idx) => (
-                                    <div key={idx}>
-                                        {item.productName} × {item.quantity} (${Number(item.pricePerUnit).toFixed(2)})
-                                    </div>
-                                ))}
-                            </td>
-                            <td>{o.shippingAddress}</td>
-                            <td>
-                                <strong>${Number(o.totalPrice).toFixed(2)}</strong>
-                                {o.discountCode && (
-                                    <div><small>Code: {o.discountCode}</small></div>
+                                {o.allowedNextStatuses.length === 0 ? ORDER_STATUS_LABELS[o.status] : (
+                                    <select aria-label={`Status of order ${o.id}`} value={o.status}
+                                            onChange={(e) => changeStatus(o, e.target.value)}>
+                                        {[o.status, ...o.allowedNextStatuses].map((s) => (
+                                            <option key={s} value={s}>{ORDER_STATUS_LABELS[s]}</option>
+                                        ))}
+                                    </select>
                                 )}
-                            </td>
-                            <td>
-                                <select
-                                    value={o.status}
-                                    onChange={(e) => handleStatusChange(o.id, e.target.value)}
-                                >
-                                    {STATUSES.map((s) => (
-                                        <option key={s} value={s}>{s}</option>
-                                    ))}
-                                </select>
-                            </td>
-                            <td>
-                                <button onClick={() => handleDelete(o.id)}>Delete</button>
                             </td>
                         </tr>
                     ))}
                     </tbody>
                 </table>
-            )}
+            </div>
         </section>
     );
 }
